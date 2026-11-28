@@ -155,6 +155,15 @@ class ServiceModel(AbstractModel):
     quan: Mapped[int] = mapped_column(nullable=False)
 
 
+class UserEmailModel(AbstractModel):
+    """Сохранённая почта пользователя для чеков ЮKassa"""
+    __tablename__ = 'user_emails'
+
+    user_id = mapped_column(BigInteger, ForeignKey(UserModel.id, ondelete='CASCADE'),
+                            unique=True, nullable=False)
+    email: Mapped[str] = mapped_column(nullable=False)
+
+
 async def create_tables():
     # Создание всех таблиц на основе моделей
     async with engine.begin() as conn:
