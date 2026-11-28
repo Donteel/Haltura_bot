@@ -18,7 +18,7 @@ from middlewares.subscription_verification import SubscriptionVerificationMiddle
 
 from utils.keyboards import *
 from utils.bot_instance import bot
-from utils.config import scheduler, orm_posts, orm_payments
+from utils.config import scheduler, orm_posts, orm_payments, orm_services
 from utils.schedule_tasks import time_zone
 from utils.state_models import NewPost, DeactivatePostState, PaymentState
 from utils.config import action_orm, main_chat
@@ -130,14 +130,12 @@ async def create_post(message: Message,state:FSMContext):
 
 @user_router.message(Command('shop'))
 async def buy_limits_for_user(message: Message, state: FSMContext):
-
-
-    await message.answer('<b>Прежде чем продолжить</b>\n'
-                         'Введите ваш Email для получения чека.\n'
-                         'Мы не сохраняем данные пользователей, вы можете не волноваться за безопасность!',
-                         reply_markup=btn_cancel())
-
-    await state.set_state(PaymentState.awaiting_email)
+    # почту спрашиваем позже, перед самой оплатой (см. buy_posts_handlers.py)
+    await state.clear()
+    services: list[tuple] = await orm_services.get_services()
+    await message.answer('<b>Выберите интересующую вас услугу:</b>',
+                         reply_markup=btn_services(services))
+    await state.set_state(PaymentState.payment_state)
 
 
 # обработчик закрытия поста

@@ -116,15 +116,53 @@ async def delete_message(chat_id: int,id_message: int) -> None:
         logging.info('Пост был успешно удален из группы')
 
 
+# ключи Redis для регулярного сообщения
+CHANNEL_MESSAGE_IDS_KEY = 'channel_message_ids'   # set всех ещё не удалённых сообщений
+LEGACY_CHANNEL_MESSAGE_KEY = 'message_id'         # старый ключ, читаем для совместимости
+
+
 # функция для публикации регулярного сообщения
 async def channel_message(message_text):
+    """
+    Удаляет все прошлые регулярные сообщения бота в канале и публикует новое.
 
-    if r.get('message_id') is not None:
+    ID хранятся множеством, а не одним значением: если какое-то удаление не удалось
+    или бот был запущен в двух экземплярах одновременно, «потерянные» сообщения
+    удалятся при следующем запуске, а не останутся в канале навсегда.
+    """
+    old_ids = {int(x) for x in r.smembers(CHANNEL_MESSAGE_IDS_KEY)}
+    legacy = r.get(LEGACY_CHANNEL_MESSAGE_KEY)
+    if legacy is not None:
+        old_ids.add(int(legacy))
 
-        post_id = int(r.get('message_id').decode('utf-8'))
-        logging.info(f'Получен ID старого сообщения - {post_id}')
+    failed = []
+    for old_id in sorted(old_ids):
+        logging.info(f'Удаляю старое регулярное сообщение {old_id} из {main_chat}')
+        try:
+            await bot.delete_message(chat_id=int(main_chat), message_id=old_id)
+        except TelegramBadRequest as e:
+            # «message to delete not found» — уже удалено, всё в порядке.
+            # Остальное (например, сообщение старше 48 часов или у бота нет прав) — сообщаем админам.
+            if 'not found' not in str(e).lower():
+                failed.append((old_id, str(e)))
+            logging.error(f'Не удалось удалить сообщение {old_id}: {e}')
+        except Exception as e:
+            # сетевая ошибка и т.п. — оставляем ID, попробуем в следующий раз
+            logging.error(f'Ошибка при удалении сообщения {old_id}: {e}')
+            continue
+        r.srem(CHANNEL_MESSAGE_IDS_KEY, old_id)
+    r.delete(LEGACY_CHANNEL_MESSAGE_KEY)
 
-        await delete_message(chat_id=main_chat,id_message=int(post_id))
+    if failed:
+        details = '\n'.join(f'• №{mid}: {err}' for mid, err in failed)
+        try:
+            await admin_broadcast(await action_orm.get_admins_id(),
+                                  '⚠️ <b>Не удалось удалить старое регулярное сообщение в канале</b>\n'
+                                  f'{details}\n\n'
+                                  'Удалите вручную и проверьте, что у бота есть право удалять сообщения.',
+                                  keyboard=None)
+        except Exception as e:
+            logging.error(f'Не удалось уведомить админов: {e}')
 
     try:
         logging.info('Попытка отправки нового сообщения в группу')
@@ -137,12 +175,8 @@ async def channel_message(message_text):
                     ]
                 )
         )
-
-        r.set(name='message_id',value=message_data.message_id)
-
-        logging.info(f"Новый ID сообщения - {message_data.message_id} записан в кеш\n"
-                     
-                     f"Данные записанные в кэш - {int(r.get('message_id').decode('utf-8'))}")
+        r.sadd(CHANNEL_MESSAGE_IDS_KEY, message_data.message_id)
+        logging.info(f"Новый ID регулярного сообщения - {message_data.message_id} записан в кеш")
 
     except Exception as e:
         logging.error(f'Произошла не предвиденная ошибка при отправке сообщения в группу\n {e}')
@@ -210,7 +244,7 @@ async def admin_broadcast(admin_data:list[int],text:str,keyboard=btn_home) -> No
     admin_count = 0
 
     for admin_id in admin_data:
-        await bot.send_message(chat_id=admin_id,text=text,reply_markup=keyboard())
+        await bot.send_message(chat_id=admin_id,text=text,reply_markup=keyboard() if keyboard else None)
         admin_count +=1
     logging.info("Сообщение с текстом:\n"
                  f"{text} отправлено {admin_count} админам")

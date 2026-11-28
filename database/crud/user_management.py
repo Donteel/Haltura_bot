@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Mapped
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 
-from database.base_model import UserModel,AdminModel, BlackListModel, UserLimitsModel, ExtraLimitsModel, LimitLogsModel
+from database.base_model import UserModel,AdminModel, BlackListModel, UserLimitsModel, ExtraLimitsModel, LimitLogsModel, UserEmailModel
 from database.objects.limit_object import LimitObject
 from database.objects.user_object import UserObject
 from database.session_config import AsyncSessionLocal, with_session
@@ -44,6 +44,23 @@ class UserManagementBase:
             await session.rollback()
             return False
 
+
+    @with_session
+    async def get_email(self, session: AsyncSession, user_id: int) -> str | None:
+        """Сохранённая почта пользователя для чеков"""
+        stmt = await session.execute(select(UserEmailModel.email).where(UserEmailModel.user_id == user_id))
+        return stmt.scalar_one_or_none()
+
+    @with_session
+    async def save_email(self, session: AsyncSession, user_id: int, email: str) -> None:
+        """Сохраняет или обновляет почту пользователя"""
+        stmt = await session.execute(select(UserEmailModel).where(UserEmailModel.user_id == user_id))
+        record = stmt.scalar_one_or_none()
+        if record:
+            record.email = email
+        else:
+            session.add(UserEmailModel(user_id=user_id, email=email, created_at=datetime.now()))
+        await session.commit()
 
     @with_session
     async def get_user(self,session: AsyncSession,tg_id:int):

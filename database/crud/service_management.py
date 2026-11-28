@@ -51,6 +51,12 @@ class ServiceManagement:
         return service if service else None
 
     @with_session
+    async def order_exists(self, session: AsyncSession, uuid: str) -> bool:
+        """Есть ли уже заказ с таким номером платежа ЮKassa"""
+        stmt = await session.execute(select(OrdersModel.id).where(OrdersModel.order_uuid == uuid))
+        return stmt.first() is not None
+
+    @with_session
     async def create_new_order(self,
                                session: AsyncSession,
                                user_id,

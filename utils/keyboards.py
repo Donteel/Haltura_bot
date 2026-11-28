@@ -164,3 +164,10 @@ def btn_services(service_list: list[tuple]):
         btn_list.append([plug])
 
     return create_inline_keyboard(btn_list)
+
+
+def btn_receipt_email(email: str):
+    btn_1 = InlineKeyboardButton(text=f'✅ {email}', callback_data='receiptEmail:saved')
+    btn_2 = InlineKeyboardButton(text='✏️ Указать другую почту', callback_data='receiptEmail:new')
+
+    return create_inline_keyboard([[btn_1], [btn_2]])

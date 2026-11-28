@@ -64,3 +64,8 @@ async def create_payment(amount: float,
     return result.confirmation_url
 
 
+
+
+def find_payment(payment_id: str):
+    """Получает платёж напрямую из API ЮKassa (синхронно, вызывать через asyncio.to_thread)."""
+    return Payment.find_one(payment_id)
