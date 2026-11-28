@@ -155,6 +155,25 @@ class ServiceModel(AbstractModel):
     quan: Mapped[int] = mapped_column(nullable=False)
 
 
+class AdModel(AbstractModel):
+    """
+    Платный рекламный пост в канале.
+    Статусы: moderation -> approved -> paid -> published
+             moderation -> rejected
+             paid -> failed (оплачено, но публикация не удалась)
+    """
+    __tablename__ = 'ads'
+
+    user_id = mapped_column(BigInteger, ForeignKey(UserModel.id, ondelete='CASCADE'), nullable=False)
+    username: Mapped[Optional[str]] = mapped_column(nullable=True)
+    ad_text: Mapped[str] = mapped_column(nullable=False)
+    price: Mapped[float] = mapped_column(nullable=False)
+    status: Mapped[str] = mapped_column(nullable=False, default='moderation')
+    admin_messages: Mapped[Optional[str]] = mapped_column(nullable=True)
+    payment_id: Mapped[Optional[str]] = mapped_column(nullable=True)
+    message_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+
+
 async def create_tables():
     # Создание всех таблиц на основе моделей
     async with engine.begin() as conn:

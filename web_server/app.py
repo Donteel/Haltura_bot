@@ -7,6 +7,7 @@ from utils.bot_instance import bot
 from utils.config import orm_services, action_orm
 from utils.currency_dict import CUR_ID_MAP
 from utils.other import admin_broadcast
+from utils.ads import handle_ad_payment
 
 app = FastAPI()
 
@@ -48,6 +49,12 @@ async def payment_complete(request: Request):
 
         if event == "payment.waiting_for_capture":
             pass
+
+        elif event == "payment.succeeded" and metadata.get("kind") == "ad":
+            # оплата рекламного поста: платёж перепроверяется через API ЮKassa
+            result = await handle_ad_payment(payment_id)
+            logging.info(f"Оплата рекламы {payment_id}: {result}")
+            return {"status": result}
 
         elif event == "payment.succeeded":
             if not user_id or not service_id:
