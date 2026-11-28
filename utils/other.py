@@ -210,7 +210,7 @@ async def admin_broadcast(admin_data:list[int],text:str,keyboard=btn_home) -> No
     admin_count = 0
 
     for admin_id in admin_data:
-        await bot.send_message(chat_id=admin_id,text=text,reply_markup=keyboard() if keyboard else None)
+        await bot.send_message(chat_id=admin_id,text=text,reply_markup=keyboard())
         admin_count +=1
     logging.info("Сообщение с текстом:\n"
                  f"{text} отправлено {admin_count} админам")

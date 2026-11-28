@@ -23,9 +23,8 @@ def btn_home():
     btn_2 = KeyboardButton(text='📝 Создать вручную')
     btn_3 = KeyboardButton(text='❌ Закрыть вакансию')
     btn_4 = KeyboardButton(text='📜 Правила')
-    btn_5 = KeyboardButton(text='📢 Реклама в канале')
 
-    return create_reply_keyboard((btn_1, btn_2, btn_3, btn_4, btn_5))
+    return create_reply_keyboard((btn_1, btn_2, btn_3, btn_4))
 
 
 def btn_admins(links: list[str:str]):
@@ -165,24 +164,3 @@ def btn_services(service_list: list[tuple]):
         btn_list.append([plug])
 
     return create_inline_keyboard(btn_list)
-
-
-def btn_ad_confirm():
-    btn_1 = InlineKeyboardButton(text='✅ Отправить на проверку', callback_data='adSubmit')
-    btn_2 = InlineKeyboardButton(text='🔄 Написать заново', callback_data='adRewrite')
-    btn_3 = InlineKeyboardButton(text='❌ Отменить', callback_data='adCancel')
-
-    return create_inline_keyboard([[btn_1], [btn_2, btn_3]])
-
-
-def btn_ad_moderation(ad_id: int):
-    btn_1 = InlineKeyboardButton(text='✅ Одобрить', callback_data=f'adApprove:{ad_id}')
-    btn_2 = InlineKeyboardButton(text='🚫 Отклонить', callback_data=f'adReject:{ad_id}')
-
-    return create_inline_keyboard([[btn_1, btn_2]])
-
-
-def btn_ad_pay(ad_id: int, price: float):
-    btn_1 = InlineKeyboardButton(text=f'💳 Оплатить {price:g} ₽', callback_data=f'adPay:{ad_id}')
-
-    return create_inline_keyboard([[btn_1]])

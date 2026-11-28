@@ -33,10 +33,3 @@ class PaymentState(StatesGroup):
     payment_state = State()
     awaiting_email = State()
 
-
-
-class AdState(StatesGroup):
-    awaiting_text = State()
-    awaiting_confirm = State()
-    awaiting_email = State()
-    admin_waiting_reason = State()

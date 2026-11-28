@@ -64,39 +64,3 @@ async def create_payment(amount: float,
     return result.confirmation_url
 
 
-
-
-def create_ad_payment(ad_id: int, user_id: int, amount: float, email: str,
-                      return_url: str = "https://t.me/Haltura98_bot"):
-    """
-    Создаёт платёж ЮKassa за рекламный пост.
-    Вызов синхронный (SDK на requests), из async-кода вызывать через asyncio.to_thread.
-    :return: объект платежа
-    """
-    return Payment.create({
-        "amount": {"value": f"{float(amount):.2f}", "currency": "RUB"},
-        "confirmation": {"type": "redirect", "return_url": return_url},
-        "receipt": {
-            "customer": {"email": email},
-            "items": [{
-                "description": "Рекламный пост в телеграм-канале",
-                "quantity": "1",
-                "amount": {"value": f"{float(amount):.2f}", "currency": "RUB"},
-                "vat_code": 1,
-                "payment_subject": "service",
-                "payment_mode": "full_prepayment"
-            }]
-        },
-        "capture": True,
-        "description": f"Рекламный пост №{ad_id} в телеграм-канале: Вакансии | СПБ 🧡",
-        "metadata": {
-            "kind": "ad",
-            "ad_id": str(ad_id),
-            "user_id": str(user_id),
-        }
-    }, uuid.uuid4())
-
-
-def find_payment(payment_id: str):
-    """Получает платёж напрямую из API ЮKassa (синхронно)."""
-    return Payment.find_one(payment_id)

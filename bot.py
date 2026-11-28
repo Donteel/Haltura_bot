@@ -1,6 +1,6 @@
 from database.base_model import create_tables
 
-from handlers import vacancy_management, shop_handlers, buy_posts_handlers, ad_handlers
+from handlers import vacancy_management, shop_handlers, buy_posts_handlers
 from handlers import user_handlers, new_post_handlers
 
 from utils.schedule_tasks import scheduler
@@ -22,8 +22,6 @@ async def main():
     dp.include_router(shop_handlers.shop_router)
     dp.include_router(vacancy_management.vacancy_router)
     dp.include_router(buy_posts_handlers.buy_posts_router)
-    # последним: чтобы кнопки меню работали даже во время создания рекламы
-    dp.include_router(ad_handlers.ad_router)
 
     logging.info('все таблицы созданы')
 

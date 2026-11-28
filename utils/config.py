@@ -8,7 +8,6 @@ from redis import Redis
 
 from aiogram.fsm.storage.redis import RedisStorage
 
-from database.crud.ad_management import AdManagementBase
 from database.crud.message_management import MessageManagementBase
 from database.crud.payment_management import PaymentManagementBase
 from database.crud.post_management import PostManagementBase
@@ -31,10 +30,6 @@ orm_posts = PostManagementBase()
 orm_messages = MessageManagementBase()
 orm_payments = PaymentManagementBase()
 orm_services = ServiceManagement()
-orm_ads = AdManagementBase()
-
-# Цена рекламного поста в канале, ₽
-AD_PRICE = float(os.getenv('AD_PRICE', 250))
 
 r = Redis.from_url('redis://localhost:6379/15')
 
