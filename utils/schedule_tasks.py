@@ -12,7 +12,7 @@ scheduler.add_job(
     CronTrigger(hour='8,13,17', timezone=time_zone),
     args=('<b>💼 Ищете сотрудников?</b>\n'
           'Вы можете опубликовать свою вакансию'
-          ' бесплатно через нашего Telegram-бота! 🎯',
+          ' через нашего Telegram-бота! 🎯',
           )
 )
 
@@ -22,6 +22,6 @@ scheduler.add_job(
 #     IntervalTrigger(minutes=2, timezone=time_zone),
 #     args=('<b>💼 Ищете сотрудников?</b>\n'
 #           'Вы можете опубликовать свою вакансию'
-#           ' бесплатно через нашего Telegram-бота! 🎯',
+#           ' через нашего Telegram-бота! 🎯',
 #           )
 # )

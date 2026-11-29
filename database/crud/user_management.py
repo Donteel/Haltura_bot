@@ -9,10 +9,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Mapped
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 
-from database.base_model import UserModel,AdminModel, BlackListModel, UserLimitsModel, ExtraLimitsModel, LimitLogsModel
+from database.base_model import UserModel,AdminModel, BlackListModel, UserLimitsModel, ExtraLimitsModel, LimitLogsModel, \
+    StarterGrantModel
 from database.objects.limit_object import LimitObject
 from database.objects.user_object import UserObject
 from database.session_config import AsyncSessionLocal, with_session
+
+# Сколько публикаций один раз выдаётся каждому работодателю.
+# Бесплатных ежедневных публикаций больше нет: после стартовых — только покупка.
+STARTER_POSTS = 5
 
 
 class UserManagementBase:
@@ -182,6 +187,48 @@ class UserManagementBase:
             pass
 
     @with_session
+    async def grant_starter_posts(self, session: AsyncSession,
+                                  user_id: int,
+                                  quantity: int = STARTER_POSTS) -> bool:
+        """
+        Один раз выдаёт пользователю стартовые публикации.
+
+        Публикации зачисляются на баланс extra_limits (тот же, что пополняется
+        покупкой), а остаток старого ежедневного лимита обнуляется.
+        Повторный вызов ничего не делает. Возвращает True, если выдача произошла.
+        """
+        granted = await session.execute(
+            select(StarterGrantModel).where(StarterGrantModel.user_id == user_id)
+        )
+        if granted.scalar_one_or_none() is not None:
+            return False
+
+        extra = (await session.execute(
+            select(ExtraLimitsModel).where(ExtraLimitsModel.user_id == user_id)
+        )).scalar_one_or_none()
+
+        if extra is None:
+            session.add(ExtraLimitsModel(user_id=user_id, daily_limit=quantity))
+        else:
+            extra.daily_limit += quantity
+
+        daily = (await session.execute(
+            select(UserLimitsModel).where(UserLimitsModel.user_id == user_id)
+        )).scalars().all()
+        for row in daily:
+            row.daily_limit = 0
+
+        session.add(StarterGrantModel(user_id=user_id, quantity=quantity))
+
+        try:
+            await session.commit()
+            return True
+        except IntegrityError:
+            # параллельный запрос уже выдал стартовые публикации
+            await session.rollback()
+            return False
+
+    @with_session
     async def get_user_limit(self, session: AsyncSession, user_id) -> Mapped[int] | None:
         stmt = await session.execute(
             select(UserLimitsModel).where(
@@ -257,10 +304,10 @@ class UserManagementBase:
     def choice_limit_type(daily_limit,extra_limit):
         limit_type = ""
 
-        if daily_limit.daily_limit > 0:
+        if daily_limit is not None and daily_limit.daily_limit > 0:
             limit_type = 'daily'
         else:
-            if extra_limit.daily_limit > 0:
+            if extra_limit is not None and extra_limit.daily_limit > 0:
                 limit_type = 'extra'
 
         return limit_type
@@ -334,8 +381,17 @@ class UserManagementBase:
                     post_id=post_id,
                     user_id=user_id
                 )
+                if log_obj is None:
+                    logging.error(f"Нет лога списания для поста {post_id}, лимит не возвращён")
+                    return
+
                 if log_obj.type == 'daily':
-                    daily_limit.daily_limit += quantity if quantity else 1
+                    # ежедневных лимитов больше нет — возвращаем на основной баланс
+                    if extra_limit is None:
+                        session.add(ExtraLimitsModel(user_id=user_id,
+                                                     daily_limit=quantity if quantity else 1))
+                    else:
+                        extra_limit.daily_limit += quantity if quantity else 1
 
                 elif log_obj.type == 'extra':
                     extra_limit.daily_limit += quantity if quantity else 1

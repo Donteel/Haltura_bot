@@ -3,10 +3,16 @@ from typing import Callable, Dict, Any, Awaitable
 from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject, Message, CallbackQuery
 
+from database.crud.user_management import STARTER_POSTS
 from utils.config import action_orm
 
 
 class CheckLimitMiddleware(BaseMiddleware):
+    """
+    Бесплатных ежедневных публикаций больше нет.
+    Каждому работодателю (новому и старому) один раз выдаются стартовые публикации,
+    дальше публикации можно только купить (/buy_limits).
+    """
     def __init__(self):
         pass
 
@@ -17,9 +23,14 @@ class CheckLimitMiddleware(BaseMiddleware):
                        ):
 
         if isinstance(event, Message):
-
-            user_limit = await action_orm.get_user_limit(user_id=event.chat.id)
-
-            await action_orm.create_user_limit(event.chat.id,limit=1)
+            try:
+                if await action_orm.grant_starter_posts(user_id=event.chat.id):
+                    logging.info(f"Пользователю {event.chat.id} выданы стартовые публикации")
+                    await event.answer(
+                        f"🎁 <b>Вам начислено {STARTER_POSTS} публикаций вакансий.</b>\n"
+                        "Когда они закончатся, публикации можно докупить по команде /buy_limits"
+                    )
+            except Exception as e:
+                logging.error(f"Не удалось выдать стартовые публикации {event.chat.id}: {e}")
 
         return await handler(event, data)
