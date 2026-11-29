@@ -4,7 +4,8 @@ from fastapi import FastAPI, Request
 from datetime import datetime
 from aiogram.types import ReplyKeyboardRemove
 from utils.bot_instance import bot
-from utils.config import orm_services, action_orm
+from database.crud.verified_management import VERIFIED_SERVICE_NAME
+from utils.config import orm_services, action_orm, orm_verified
 from utils.currency_dict import CUR_ID_MAP
 from utils.other import admin_broadcast
 
@@ -55,17 +56,25 @@ async def payment_complete(request: Request):
 
             service = await orm_services.get_service_by_id(int(service_id))
 
-            await action_orm.change_extra_limit(
-                user_id=int(user_id),
-                action="plus",
-                limit=int(service.quan)
-            )
+            if service.service_name == VERIFIED_SERVICE_NAME:
+                # покупка пометки: granted_by=None значит «куплена»
+                await orm_verified.verify(int(user_id), granted_by=None)
+                received = "<b>Получено:</b> пометка «✅ Проверенный работодатель». " \
+                           "Она будет показываться во всех ваших вакансиях."
+                text_for_admins += f"[Услуга] - {service.service_name}, user {user_id}\n"
+            else:
+                await action_orm.change_extra_limit(
+                    user_id=int(user_id),
+                    action="plus",
+                    limit=int(service.quan)
+                )
+                received = f"<b>Получено публикаций</b>: {service.quan}"
 
             text_for_user = (
                 f"<b>✅ Платёж успешно проведён!</b>\n\n"
-                f"<b>💳 Сумма:<b> {amount} {currency}\n"
+                f"<b>💳 Сумма:</b> {amount} {currency}\n"
                 f"<b>🧾 Номер заказа:</b> {payment_id}\n"
-                f"<b>Получено публикаций</b>: {service.quan} \n\n"
+                f"{received}\n\n"
                 f"<b>Спасибо за покупку!</b>"
             )
 

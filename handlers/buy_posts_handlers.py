@@ -4,7 +4,8 @@ from aiogram import Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 
-from utils.config import orm_services, orm_payments
+from database.crud.verified_management import VERIFIED_SERVICE_NAME
+from utils.config import orm_services, orm_payments, orm_verified
 from utils.keyboards import btn_pay_methods, btn_link
 from utils.state_models import PaymentState
 from web_server.payments import create_payment
@@ -25,6 +26,11 @@ async def service_handler(callback: CallbackQuery, state: FSMContext):
     user_email = state_data["email"]
 
     service = await orm_services.get_service_by_id(service_id)
+
+    if (service.service_name == VERIFIED_SERVICE_NAME
+            and await orm_verified.is_verified(callback.from_user.id)):
+        await callback.answer("У вас уже есть пометка «Проверенный работодатель»!", show_alert=True)
+        return
 
     await state.update_data(
         service_id=service.id,
