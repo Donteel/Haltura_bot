@@ -1,3 +1,4 @@
+import html
 import logging
 from aiogram.exceptions import TelegramBadRequest
 from aiogram import Bot
@@ -9,7 +10,7 @@ from utils.config import r, action_orm, gpt_key,scheduler, orm_posts, orm_messag
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from utils.keyboards import btn_plug, btn_home, btn_moderation
+from utils.keyboards import btn_plug, btn_home, btn_moderation, btn_approval
 from openai import OpenAI
 
 
@@ -197,6 +198,39 @@ async def request_sender(admin_data:list[int],post_id: int) -> None:
 
 
 
+# Отправка вакансии, не прошедшей автопроверку, администраторам на ручную проверку
+async def manual_review_sender(admin_data: list[int], post_id: int, reason: str) -> None:
+    """
+    Отправляет вакансию всем администраторам с кнопками одобрения/отклонения.
+    :param admin_data: ID администраторов
+    :param post_id: id записи в бд
+    :param reason: причина, по которой автопроверка не пропустила вакансию
+    :return: None
+    """
+
+    post = await orm_posts.get_post(post_id)
+
+    for admin in admin_data:
+        try:
+            message_obj = await bot.send_message(
+                chat_id=admin,
+                text="<b>[Вакансия требует ручной проверки!]</b>\n\n"
+                     f"<b>Причина отказа автопроверки:</b>\n{html.escape(reason)}\n\n"
+                     "<u>Текст вакансии:</u>\n"
+                     f"{post.post_text}\n\n"
+                     f"<u>Отправитель - @{post.username}</u>",
+                reply_markup=btn_approval(post.id)
+            )
+        except Exception as e:
+            logging.error(f"Не удалось отправить вакансию {post_id} на ручную проверку админу {admin}\n{e}")
+            continue
+
+        await orm_messages.add_message_data(MessageObject(admin_id=admin,
+                                                          post_id=post.id,
+                                                          message_id=message_obj.message_id
+                                                          ))
+
+
 # Функция рассылки сообщения администраторам
 async def admin_broadcast(admin_data:list[int],text:str,keyboard=btn_home) -> None:
     """
@@ -280,13 +314,20 @@ async def change_admin_message(admins_data:list,post_id: int,verdict: str) -> No
 
         ms_obj = await orm_messages.get_message(admin,int(post_id))
 
+        # у админа может не быть сообщения по этой вакансии (например, добавлен позже)
+        if ms_obj is None:
+            continue
+
         verdict_text = verdicts[verdict]
 
-        await bot.edit_message_reply_markup(
-            chat_id=admin,
-            message_id=ms_obj.message_id,
-            reply_markup=btn_plug(f"{verdict_text}!")
-        )
+        try:
+            await bot.edit_message_reply_markup(
+                chat_id=admin,
+                message_id=ms_obj.message_id,
+                reply_markup=btn_plug(f"{verdict_text}!")
+            )
+        except TelegramBadRequest as e:
+            logging.error(f"Не удалось изменить сообщение админа {admin} по вакансии {post_id}\n{e}")
 
 
 # проверка статуса пользователя в группе/канале

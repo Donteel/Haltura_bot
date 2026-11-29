@@ -1,4 +1,5 @@
 import asyncio
+import html
 import logging
 
 from datetime import datetime, timedelta
@@ -22,7 +23,8 @@ from utils.config import scheduler, orm_posts, orm_payments
 from utils.schedule_tasks import time_zone
 from utils.state_models import NewPost, DeactivatePostState, PaymentState
 from utils.config import action_orm, main_chat
-from utils.other import request_sender, post_moderation, post_publication, check_member_status
+from utils.other import request_sender, post_moderation, post_publication, check_member_status, \
+    manual_review_sender
 
 user_router = Router()
 
@@ -200,9 +202,9 @@ async def awaiting_post(message: Message,state:FSMContext):
     # admin_data = await action_orm.get_admins_id()
     user_data = await state.get_data()
     post_text = user_data.get('post_text',message.text)
-    moderation_result = await post_moderation(post_text)
+    moderation_result = str(await post_moderation(post_text)).strip()
 
-    if moderation_result == "pass":
+    if moderation_result.lower() == "pass":
 
         # создать запись в бд
         post_id = await orm_posts.create_new_post(user_id=message.chat.id,
@@ -242,40 +244,40 @@ async def awaiting_post(message: Message,state:FSMContext):
         # удалить временные данные
         await state.clear()
 
-    elif moderation_result != "pass":
+    else:
 
-        # добавить вакансию во временную базу данных
+        # создаём запись о вакансии, она ждёт ручной проверки администратором
         post_id = await orm_posts.create_new_post(user_id=message.chat.id,
                                                    username=username,
                                                    post_text=post_text,
                                                    )
 
-        # # отправить вакансию на одобрение администраторам
-        # for admin in admin_data:
-        #     ms_obj = await bot.send_message(text=
-        #                            "[Вакансия требует ручной проверки!]\n\n"
-        #                            f"<b>Отправитель - </b>@{username}\n"
-        #                            f"<b>Текст вакансии:</b>\n"
-        #                            f"{post_text}\n"
-        #                            f"<b>Причина:</b>\n"
-        #                            f"{moderation_result}\n",
-        #                            chat_id=admin,
-        #                            reply_markup=btn_approval(post_id)
-        #                            )
-        #
-        #     # сохранить messages администраторов
-        #     admin_message = MessageObject(admin_id=admin,
-        #                                   post_id=post_id,
-        #                                   message_id=ms_obj.message_id
-        #                                   )
-        #
-        #     await orm_messages.add_message_data(admin_message)
+        if post_id is None:
+            await message.answer("Не удалось сохранить вакансию, попробуйте позже.",
+                                 reply_markup=btn_home())
+            await state.clear()
+            return
+
+        logging.info(f"Вакансия {post_id} не прошла автопроверку и отправлена на ручную проверку")
+
+        # резервируем 1 публикацию, при отклонении она вернётся пользователю
+        await action_orm.change_user_limit(user_id=message.chat.id,
+                                           post_id=post_id,
+                                           action="minus"
+                                           )
+
+        # отправляем вакансию администраторам на ручную проверку
+        await manual_review_sender(admin_data=await action_orm.get_admins_id(),
+                                   post_id=post_id,
+                                   reason=moderation_result)
 
         # уведомить пользователя
-        await message.answer("Система не смогла автоматически одобрить вакансию.\n"
+        await message.answer("Система не смогла автоматически одобрить вакансию, "
+                             "поэтому она отправлена администраторам на ручную проверку.\n"
                              "<b>Причина:</b>\n"
-                             f"{moderation_result}\n\n"
-                             "Исправьте нарушения и повторите попытку.",
+                             f"{html.escape(moderation_result)}\n\n"
+                             "Мы сообщим вам о решении. Если вакансию отклонят, "
+                             "публикация вернётся на ваш баланс.",
                              reply_markup=btn_home()
                              )
 
