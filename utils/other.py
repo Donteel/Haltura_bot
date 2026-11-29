@@ -5,12 +5,16 @@ from utils.bot_instance import bot
 from aiogram.fsm.state import State
 from apscheduler.jobstores.base import JobLookupError
 from database.objects.message_object import MessageObject
-from utils.config import r, action_orm, gpt_key,scheduler, orm_posts, orm_messages, storage, main_chat
+from utils.config import r, action_orm, gpt_key,scheduler, orm_posts, orm_messages, storage, main_chat, orm_verified
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from utils.keyboards import btn_plug, btn_home, btn_moderation
 from openai import OpenAI
+
+
+# Пометка, которая добавляется к вакансиям проверенных работодателей
+VERIFIED_MARK = "✅ <b>Проверенный работодатель</b>"
 
 
 PROMPT = """
@@ -167,6 +171,8 @@ async def request_sender(admin_data:list[int],post_id: int) -> None:
                  f"message_id - {post.message_id}")
 
     logging.info("Начинаю рассылку по администраторам")
+    verified_line = VERIFIED_MARK + "\n" if await orm_verified.is_verified(int(post.user_id)) else ""
+
     for admin in admin_data:
 
         # отправка сообщения админам
@@ -176,6 +182,7 @@ async def request_sender(admin_data:list[int],post_id: int) -> None:
                  "<b>Будет опубликована через 5 минут.</b>\n\n"
                  "<u>Текст вакансии:</u>\n"
                  f"{post.post_text}\n\n"
+                 f"{verified_line}"
                  f"<u>Отправитель - @{post.username}</u>",
             reply_markup= btn_moderation(post.id)
         )
@@ -226,10 +233,12 @@ async def post_publication(chat_id:int,post_id) -> None:
     """
     post_data = await orm_posts.get_post(post_id)
     user_data = await action_orm.get_user(int(post_data.user_id))
+    verified_line = VERIFIED_MARK + "\n" if await orm_verified.is_verified(int(post_data.user_id)) else ""
     try:
         # отправляем вакансию в канал
         message_obj = await bot.send_message(
             text=f"{post_data.post_text}\n\n"
+                 f"{verified_line}"
                  f"📆 В системе с: {user_data.created_at.strftime("%d.%m.%Y")}",
             chat_id=int(chat_id)
         )

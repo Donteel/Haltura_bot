@@ -13,6 +13,7 @@ from database.crud.payment_management import PaymentManagementBase
 from database.crud.post_management import PostManagementBase
 from database.crud.service_management import ServiceManagement
 from database.crud.user_management import UserManagementBase
+from database.crud.verified_management import VerifiedEmployerManagement
 
 load_dotenv()
 
@@ -30,6 +31,7 @@ orm_posts = PostManagementBase()
 orm_messages = MessageManagementBase()
 orm_payments = PaymentManagementBase()
 orm_services = ServiceManagement()
+orm_verified = VerifiedEmployerManagement()
 
 r = Redis.from_url('redis://localhost:6379/15')
 
