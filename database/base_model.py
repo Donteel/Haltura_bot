@@ -70,6 +70,22 @@ class ExtraLimitsModel(AbstractModel):
     )
 
 
+class StarterGrantModel(AbstractModel):
+    """Отметка о том, что пользователю уже выдали стартовые публикации.
+
+    Стартовый пакет выдаётся один раз на пользователя: и новым работодателям,
+    и тем, кто был в базе до отключения бесплатных публикаций.
+    """
+    __tablename__ = 'starter_grants'
+
+    user_id = mapped_column(BigInteger,
+                            ForeignKey(UserModel.id, ondelete='CASCADE'),
+                            unique=True,
+                            nullable=False
+                            )
+    quantity: Mapped[int] = mapped_column(nullable=False)
+
+
 class PostModel(AbstractModel):
     __tablename__ = 'post'  # noqa
 
