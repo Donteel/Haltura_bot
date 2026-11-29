@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from .admin_handlers import main_handlers, broadcast_handler, limit_remote_handlers
+from .admin_handlers import main_handlers, broadcast_handler, limit_remote_handlers, verified_handlers
 from .ad_utils.bot_instance import dp,bot
 from database.base_model import create_tables
 
@@ -11,6 +11,7 @@ async def main():
     dp.include_router(main_handlers.main_router)
     dp.include_router(broadcast_handler.broadcast_router)
     dp.include_router(limit_remote_handlers.limit_router)
+    dp.include_router(verified_handlers.verified_router)
 
     await create_tables()
 

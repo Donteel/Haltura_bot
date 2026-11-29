@@ -19,7 +19,9 @@ class AbstractModel(Base):
     __abstract__ = True
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     created_at: Mapped[datetime.datetime] = mapped_column(
-        default=datetime.datetime.now()
+        # передаём саму функцию, а не её результат: иначе у всех записей
+        # оказывается время запуска процесса, а не время создания записи
+        default=datetime.datetime.now
     )
 
 
@@ -169,6 +171,21 @@ class ServiceModel(AbstractModel):
     service_name : Mapped[str] = mapped_column(nullable=False)
     service_price: Mapped[float] = mapped_column(nullable=False)
     quan: Mapped[int] = mapped_column(nullable=False)
+
+
+class VerifiedEmployerModel(AbstractModel):
+    """Работодатели с пометкой «Проверенный работодатель».
+
+    Отдельная таблица (а не колонка в users), чтобы create_all создал её
+    в существующей базе без миграций. created_at — дата выдачи пометки.
+    """
+    __tablename__ = 'verified_employers'
+
+    user_id = mapped_column(BigInteger,
+                            ForeignKey(UserModel.id, ondelete='CASCADE'),
+                            unique=True,
+                            nullable=False)
+    granted_by = mapped_column(BigInteger, nullable=True)
 
 
 async def create_tables():
