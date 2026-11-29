@@ -11,9 +11,39 @@ main_router = Router()
 main_router.message.middleware(AddUserMiddleware())
 main_router.callback_query.middleware(AddUserMiddleware())
 
+HELP_TEXT = (
+    "<b>Команды админки</b>\n\n"
+    "<b>Лимиты и рассылка</b>\n"
+    "/add_limit — добавить или убавить платные публикации пользователю\n"
+    "/broadcast — рассылка всем пользователям\n\n"
+    "<b>✅ Проверенные работодатели</b>\n"
+    "Пометка «✅ Проверенный работодатель» показывается в вакансиях "
+    "работодателя в канале и в заявках на модерацию.\n\n"
+    "<code>/verify ID</code> — выдать пометку. Работодатель получит уведомление.\n"
+    "Пример: <code>/verify 123456789</code>\n\n"
+    "<code>/unverify ID</code> — снять пометку.\n"
+    "Пример: <code>/unverify 123456789</code>\n\n"
+    "/verified — список всех проверенных работодателей.\n\n"
+    "<code>/regulars [дней] [свежесть] [публикаций]</code> — найти постоянников без пометки.\n"
+    "• дней — сколько дней человек в боте (по умолчанию 180)\n"
+    "• свежесть — последняя вакансия не старше N дней (по умолчанию 30)\n"
+    "• публикаций — минимум опубликованных вакансий (по умолчанию 3)\n"
+    "Пример: <code>/regulars</code> или <code>/regulars 365 14 5</code>\n"
+    "Под списком есть кнопка «✅ Выдать всем». Перед нажатием просмотри список: "
+    "у старых пользователей дата в боте может быть раньше настоящей.\n\n"
+    "ID пользователя есть в списке /regulars или в заявке на модерацию."
+)
+
+
 @main_router.message(Command("start"))
 async def start(message: Message):
-    await message.answer("<b>Ты в панели администратора!</b>")
+    await message.answer("<b>Ты в панели администратора!</b>\n"
+                         "Список команд и инструкции: /help")
+
+
+@main_router.message(Command("help"))
+async def help_command(message: Message):
+    await message.answer(HELP_TEXT)
 
 @main_router.message(F.text == '❌ Отменить')
 async def cancel_func(message: Message,state: FSMContext):
