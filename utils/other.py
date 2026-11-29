@@ -184,7 +184,8 @@ async def request_sender(admin_data:list[int],post_id: int) -> None:
                  "<u>Текст вакансии:</u>\n"
                  f"{post.post_text}\n\n"
                  f"{verified_line}"
-                 f"<u>Отправитель - @{post.username}</u>",
+                 f"<u>Отправитель - @{post.username}</u>\n"
+                 f"ID отправителя: <code>{post.user_id}</code>",
             reply_markup= btn_moderation(post.id)
         )
 
