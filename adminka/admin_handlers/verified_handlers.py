@@ -101,7 +101,9 @@ async def list_verified(message: Message):
         return
 
     lines = [f"<b>Проверенные работодатели ({len(records)}):</b>"]
-    lines += [f"• {_user_label(uid, name)}, с {granted.strftime('%d.%m.%Y')}" for uid, name, granted in records]
+    lines += [f"• {_user_label(uid, name)}, с {granted.strftime('%d.%m.%Y')}"
+              f"{' (куплена)' if granted_by is None else ''}"
+              for uid, name, granted, granted_by in records]
     await _send_long(message, lines)
 
 

@@ -53,7 +53,7 @@ async def create_payment(amount: float,
             },
 
             "capture": True,
-        "description": f"Покупка публикаций в телеграм-канале: Вакансии | СПБ 🧡 ",
+        "description": f"{service_data.service_name} в телеграм-канале: Вакансии | СПБ 🧡 ",
         "metadata": {
             "user_id": user_id,
             "service_id": service_id,

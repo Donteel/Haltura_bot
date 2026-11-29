@@ -1,4 +1,6 @@
 from database.base_model import create_tables
+from database.crud.verified_management import VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE
+from utils.config import orm_services
 
 from handlers import vacancy_management, shop_handlers, buy_posts_handlers
 from handlers import user_handlers, new_post_handlers
@@ -15,6 +17,7 @@ async def main():
 
 
     await create_tables()
+    await orm_services.ensure_service(VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE, quan=0)
     scheduler.start()
 
     dp.include_router(user_handlers.user_router)

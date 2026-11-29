@@ -11,6 +11,12 @@ from database.base_model import VerifiedEmployerModel, UserModel, PostModel, Bla
 from database.session_config import AsyncSessionLocal, with_session
 
 
+# Платная услуга «Проверенный работодатель». Строка в таблице services
+# создаётся при запуске бота (см. ServiceManagement.ensure_service).
+VERIFIED_SERVICE_NAME = "Пометка «Проверенный работодатель»"
+VERIFIED_SERVICE_PRICE = 150
+
+
 @dataclass
 class RegularCandidate:
     """Кандидат на пометку «Проверенный работодатель»."""
@@ -65,9 +71,11 @@ class VerifiedEmployerManagement:
         return True
 
     @with_session
-    async def list_verified(self, session: AsyncSession) -> list[tuple[int, Optional[str], datetime]]:
+    async def list_verified(self, session: AsyncSession) -> list[tuple[int, Optional[str], datetime, Optional[int]]]:
+        """(user_id, username, дата выдачи, кто выдал). granted_by=None — пометка куплена."""
         stmt = await session.execute(
-            select(VerifiedEmployerModel.user_id, UserModel.username, VerifiedEmployerModel.created_at)
+            select(VerifiedEmployerModel.user_id, UserModel.username,
+                   VerifiedEmployerModel.created_at, VerifiedEmployerModel.granted_by)
             .join(UserModel, UserModel.id == VerifiedEmployerModel.user_id)
             .order_by(VerifiedEmployerModel.created_at)
         )

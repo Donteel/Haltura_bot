@@ -38,6 +38,15 @@ class ServiceManagement:
         return result
 
     @with_session
+    async def ensure_service(self, session: AsyncSession, name: str, price: float, quan: int) -> None:
+        """Создаёт услугу, если её ещё нет. Цену уже созданной услуги не трогает."""
+        stmt = await session.execute(select(ServiceModel.id).where(ServiceModel.service_name == name))
+        if stmt.scalars().first() is None:
+            session.add(ServiceModel(service_name=name, service_price=price, quan=quan))
+            await session.commit()
+            logging.info(f"Создана услуга «{name}» за {price}")
+
+    @with_session
     async def get_service_by_id(self, session: AsyncSession, service_id: int):
         stmt = await session.execute(
             select(ServiceModel).where(ServiceModel.id == service_id)
