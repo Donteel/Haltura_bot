@@ -154,7 +154,7 @@ async def channel_message(message_text):
 
 
 # Функция для отправления заявки всем администраторам
-async def request_sender(admin_data:list[int],post_id: int) -> None:
+async def request_sender(admin_data:list[int],post_id: int, published: bool = False) -> None:
 
     """
     Функция для отправления заявки всем администраторам
@@ -174,13 +174,21 @@ async def request_sender(admin_data:list[int],post_id: int) -> None:
     logging.info("Начинаю рассылку по администраторам")
     verified_line = VERIFIED_MARK + "\n" if await orm_verified.is_verified(int(post.user_id)) else ""
 
+    if published:
+        # вакансия проверенного работодателя уже в канале;
+        # убрать её можно кнопкой «Отмена и Блок»
+        header = ("Новая вакансия от проверенного работодателя!\n"
+                  "<b>Уже опубликована в канале.</b>\n\n")
+    else:
+        header = ("Новая вакансия от пользователя!\n"
+                  "<b>Будет опубликована через 5 минут.</b>\n\n")
+
     for admin in admin_data:
 
         # отправка сообщения админам
         message_obj = await bot.send_message(
             chat_id=admin,
-            text="Новая вакансия от пользователя!\n"
-                 "<b>Будет опубликована через 5 минут.</b>\n\n"
+            text=f"{header}"
                  "<u>Текст вакансии:</u>\n"
                  f"{post.post_text}\n\n"
                  f"{verified_line}"

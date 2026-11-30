@@ -16,6 +16,10 @@ from database.session_config import AsyncSessionLocal, with_session
 VERIFIED_SERVICE_NAME = "Пометка «Проверенный работодатель»"
 VERIFIED_SERVICE_PRICE = 150
 
+# Проверенные работодатели публикуются сразу, без 5-минутной задержки.
+# True — их вакансии ещё и не проходят ИИ-проверку.
+VERIFIED_SKIP_AI_CHECK = False
+
 
 @dataclass
 class RegularCandidate:
