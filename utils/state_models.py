@@ -12,6 +12,7 @@ class NewPost(StatesGroup):
     contacts = State()
     awaiting_finished_post = State()
     pending_confirmation = State()
+    awaiting_contact_choice = State()
 
 
 class AdminState(StatesGroup):

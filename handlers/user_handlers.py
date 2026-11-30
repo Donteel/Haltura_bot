@@ -192,93 +192,215 @@ async def awaiting_post(message: Message):
                          )
 
 
+# Признаки того, что автопроверка отклонила вакансию из-за отсутствия контактов
+CONTACT_REASON_MARKERS = ("контакт", "связ")
+
+
+def is_missing_contact(reason: str) -> bool:
+    """Отклонена ли вакансия из-за отсутствия контактных данных"""
+    reason = reason.lower()
+    return any(marker in reason for marker in CONTACT_REASON_MARKERS)
+
+
+def attach_username(post_text: str, username: str) -> str:
+    """Добавляет @username пользователя в конец вакансии как контакт для связи"""
+    return f"{post_text}\n\n📱 <b>Связь в Telegram:</b> @{username}"
+
+
+# Вакансия прошла автопроверку: сохраняем и ставим в очередь на публикацию
+async def schedule_approved_post(message: Message, state: FSMContext,
+                                 user_id: int, username: str, post_text: str) -> None:
+
+    # создать запись в бд
+    post_id = await orm_posts.create_new_post(user_id=user_id,
+                                               username=username,
+                                               post_text=post_text
+                                               )
+
+    logging.info(f"В базу данных был записан новый пост, вот его ID {post_id}")
+
+    # Добавляем задачу на публикацию нового поста в канал
+    task_data = scheduler.add_job(
+        func=post_publication,
+        trigger="date",
+        args=[main_chat,post_id],
+        run_date = datetime.now(time_zone) + timedelta(minutes=5)
+    )
+
+    # добавляем job_id к записи
+    await orm_posts.addJobId_to_post(post_id,task_data.id)
+
+    # уведомить пользователя
+    await message.answer("Всё в порядке!\n"
+                         "Вакансия будет опубликована через 5 минут. Спасибо, что остаётесь нами!",
+                         reply_markup=btn_home()
+                         )
+
+    # отнимаем 1 публикацию пользователя
+    await action_orm.change_user_limit(user_id=user_id,
+                                       post_id=post_id,
+                                       action="minus"
+                                       )
+
+    # уведомить администраторов
+    await request_sender(admin_data= await action_orm.get_admins_id(),
+                         post_id=post_id)
+
+    # удалить временные данные
+    await state.clear()
+
+
+# Вакансия не прошла автопроверку: отправляем админам на ручную проверку
+async def send_to_manual_review(message: Message, state: FSMContext,
+                                user_id: int, username: str, post_text: str,
+                                reason: str) -> None:
+
+    # создаём запись о вакансии, она ждёт ручной проверки администратором
+    post_id = await orm_posts.create_new_post(user_id=user_id,
+                                               username=username,
+                                               post_text=post_text,
+                                               )
+
+    if post_id is None:
+        await message.answer("Не удалось сохранить вакансию, попробуйте позже.",
+                             reply_markup=btn_home())
+        await state.clear()
+        return
+
+    logging.info(f"Вакансия {post_id} не прошла автопроверку и отправлена на ручную проверку")
+
+    # резервируем 1 публикацию, при отклонении она вернётся пользователю
+    await action_orm.change_user_limit(user_id=user_id,
+                                       post_id=post_id,
+                                       action="minus"
+                                       )
+
+    # отправляем вакансию администраторам на ручную проверку
+    await manual_review_sender(admin_data=await action_orm.get_admins_id(),
+                               post_id=post_id,
+                               reason=reason)
+
+    # уведомить пользователя
+    await message.answer("Система не смогла автоматически одобрить вакансию, "
+                         "поэтому она отправлена администраторам на ручную проверку.\n"
+                         "<b>Причина:</b>\n"
+                         f"{html.escape(reason)}\n\n"
+                         "Мы сообщим вам о решении. Если вакансию отклонят, "
+                         "публикация вернётся на ваш баланс.",
+                         reply_markup=btn_home()
+                         )
+
+    await state.clear()
+
+
 # обработка готовой вакансии от пользователя
 @user_router.message(F.text,NewPost.awaiting_finished_post)
 async def awaiting_post(message: Message,state:FSMContext):
 
     await message.answer('Сейчас я проверю твою вакансию...')
 
-    username = message.from_user.username or "Неизвестно"
+    tg_username = message.from_user.username
+    username = tg_username or "Неизвестно"
     # admin_data = await action_orm.get_admins_id()
     user_data = await state.get_data()
     post_text = user_data.get('post_text',message.text)
     moderation_result = str(await post_moderation(post_text)).strip()
 
     if moderation_result.lower() == "pass":
+        await schedule_approved_post(message, state, message.chat.id, username, post_text)
+        return
 
-        # создать запись в бд
-        post_id = await orm_posts.create_new_post(user_id=message.chat.id,
-                                                   username=username,
-                                                   post_text=post_text
-                                                   )
+    # Нет контактов, но у пользователя открытый username: предлагаем прикрепить его
+    if tg_username and is_missing_contact(moderation_result):
+        logging.info(f"Вакансия пользователя {message.chat.id} без контактов, предлагаем @{tg_username}")
 
-        logging.info(f"В базу данных был записан новый пост, вот его ID {post_id}")
+        await state.update_data(post_text=post_text, moderation_reason=moderation_result)
+        await state.set_state(NewPost.awaiting_contact_choice)
 
-        # Добавляем задачу на публикацию нового поста в канал
-        task_data = scheduler.add_job(
-            func=post_publication,
-            trigger="date",
-            args=[main_chat,post_id],
-            run_date = datetime.now(time_zone) + timedelta(minutes=5)
-        )
-
-        # добавляем job_id к записи
-        await orm_posts.addJobId_to_post(post_id,task_data.id)
-
-        # уведомить пользователя
-        await message.answer("Всё в порядке!\n"
-                             "Вакансия будет опубликована через 5 минут. Спасибо, что остаётесь нами!",
-                             reply_markup=btn_home()
+        await message.answer("☎️ <b>В вакансии не нашлось контактов для связи.</b>\n\n"
+                             f"Можем добавить ваш Telegram <b>@{html.escape(tg_username)}</b>, "
+                             "чтобы соискатели могли написать вам напрямую.\n"
+                             "Если контакты в тексте всё-таки есть, отправьте вакансию на ручную проверку.",
+                             reply_markup=btn_add_username(tg_username)
                              )
+        return
 
-        # отнимаем 1 публикацию пользователя
-        await action_orm.change_user_limit(user_id=message.chat.id,
-                                           post_id=post_id,
-                                           action="minus"
-                                           )
+    await send_to_manual_review(message, state, message.chat.id, username, post_text, moderation_result)
 
-        # уведомить администраторов
-        await request_sender(admin_data= await action_orm.get_admins_id(),
-                             post_id=post_id)
 
-        # удалить временные данные
+# Пользователь согласился прикрепить свой @username
+@user_router.callback_query(NewPost.awaiting_contact_choice, F.data == "contactAddUsername")
+async def contact_add_username(callback: CallbackQuery, state: FSMContext):
+
+    tg_username = callback.from_user.username
+    user_data = await state.get_data()
+    post_text = user_data.get("post_text")
+    reason = user_data.get("moderation_reason", "нет контакта")
+
+    await callback.answer()
+    await callback.message.edit_reply_markup(reply_markup=None)
+
+    if not post_text:
         await state.clear()
+        await callback.message.answer("Не удалось найти вакансию, отправьте её заново.",
+                                      reply_markup=btn_home())
+        return
 
+    # username могли скрыть, пока вакансия ждала ответа
+    if not tg_username:
+        await send_to_manual_review(callback.message, state, callback.from_user.id,
+                                    "Неизвестно", post_text, reason)
+        return
+
+    post_text = attach_username(post_text, tg_username)
+    await callback.message.answer(f"Добавил @{html.escape(tg_username)}. Проверяю вакансию ещё раз...")
+
+    moderation_result = str(await post_moderation(post_text)).strip()
+
+    if moderation_result.lower() == "pass":
+        await schedule_approved_post(callback.message, state, callback.from_user.id, tg_username, post_text)
     else:
+        await send_to_manual_review(callback.message, state, callback.from_user.id,
+                                    tg_username, post_text, moderation_result)
 
-        # создаём запись о вакансии, она ждёт ручной проверки администратором
-        post_id = await orm_posts.create_new_post(user_id=message.chat.id,
-                                                   username=username,
-                                                   post_text=post_text,
-                                                   )
 
-        if post_id is None:
-            await message.answer("Не удалось сохранить вакансию, попробуйте позже.",
-                                 reply_markup=btn_home())
-            await state.clear()
-            return
+# Пользователь считает, что контакты есть, и просит ручную проверку
+@user_router.callback_query(NewPost.awaiting_contact_choice, F.data == "contactManualReview")
+async def contact_manual_review(callback: CallbackQuery, state: FSMContext):
 
-        logging.info(f"Вакансия {post_id} не прошла автопроверку и отправлена на ручную проверку")
+    user_data = await state.get_data()
+    post_text = user_data.get("post_text")
 
-        # резервируем 1 публикацию, при отклонении она вернётся пользователю
-        await action_orm.change_user_limit(user_id=message.chat.id,
-                                           post_id=post_id,
-                                           action="minus"
-                                           )
+    await callback.answer()
+    await callback.message.edit_reply_markup(reply_markup=None)
 
-        # отправляем вакансию администраторам на ручную проверку
-        await manual_review_sender(admin_data=await action_orm.get_admins_id(),
-                                   post_id=post_id,
-                                   reason=moderation_result)
-
-        # уведомить пользователя
-        await message.answer("Система не смогла автоматически одобрить вакансию, "
-                             "поэтому она отправлена администраторам на ручную проверку.\n"
-                             "<b>Причина:</b>\n"
-                             f"{html.escape(moderation_result)}\n\n"
-                             "Мы сообщим вам о решении. Если вакансию отклонят, "
-                             "публикация вернётся на ваш баланс.",
-                             reply_markup=btn_home()
-                             )
-
+    if not post_text:
         await state.clear()
+        await callback.message.answer("Не удалось найти вакансию, отправьте её заново.",
+                                      reply_markup=btn_home())
+        return
+
+    await send_to_manual_review(callback.message, state, callback.from_user.id,
+                                callback.from_user.username or "Неизвестно", post_text,
+                                user_data.get("moderation_reason", "нет контакта"))
+
+
+@user_router.callback_query(NewPost.awaiting_contact_choice, F.data == "contactCancel")
+async def contact_cancel(callback: CallbackQuery, state: FSMContext):
+
+    await callback.answer()
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await state.clear()
+    await callback.message.answer("Отправка отменена, публикация не списана.",
+                                  reply_markup=btn_home())
+
+
+# Кнопки из старого сообщения, когда вакансия уже обработана
+@user_router.callback_query(F.data.in_({"contactAddUsername", "contactManualReview", "contactCancel"}))
+async def contact_choice_expired(callback: CallbackQuery):
+
+    await callback.answer("Эта вакансия уже обработана.", show_alert=True)
+    try:
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except TelegramBadRequest:
+        pass
