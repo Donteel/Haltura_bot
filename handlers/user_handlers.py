@@ -19,7 +19,8 @@ from middlewares.subscription_verification import SubscriptionVerificationMiddle
 
 from utils.keyboards import *
 from utils.bot_instance import bot
-from utils.config import scheduler, orm_posts, orm_payments
+from database.crud.verified_management import VERIFIED_SKIP_AI_CHECK
+from utils.config import scheduler, orm_posts, orm_payments, orm_verified
 from utils.schedule_tasks import time_zone
 from utils.state_models import NewPost, DeactivatePostState, PaymentState
 from utils.config import action_orm, main_chat
@@ -219,6 +220,28 @@ async def schedule_approved_post(message: Message, state: FSMContext,
 
     logging.info(f"В базу данных был записан новый пост, вот его ID {post_id}")
 
+    # проверенный работодатель: публикуем сразу, без 5-минутной задержки
+    if await orm_verified.is_verified(user_id):
+        await action_orm.change_user_limit(user_id=user_id,
+                                           post_id=post_id,
+                                           action="minus"
+                                           )
+
+        # post_publication сам сообщает пользователю номер публикации
+        if await post_publication(main_chat, post_id):
+            await request_sender(admin_data=await action_orm.get_admins_id(),
+                                 post_id=post_id,
+                                 published=True)
+            await state.clear()
+            return
+
+        # не удалось опубликовать сразу — возвращаем лимит и идём обычным путём
+        logging.error(f"Моментальная публикация вакансии {post_id} не удалась, ставлю в очередь")
+        await action_orm.change_user_limit(user_id=user_id,
+                                           post_id=post_id,
+                                           action="plus"
+                                           )
+
     # Добавляем задачу на публикацию нового поста в канал
     task_data = scheduler.add_job(
         func=post_publication,
@@ -304,7 +327,11 @@ async def awaiting_post(message: Message,state:FSMContext):
     # admin_data = await action_orm.get_admins_id()
     user_data = await state.get_data()
     post_text = user_data.get('post_text',message.text)
-    moderation_result = str(await post_moderation(post_text)).strip()
+
+    if VERIFIED_SKIP_AI_CHECK and await orm_verified.is_verified(message.chat.id):
+        moderation_result = "pass"
+    else:
+        moderation_result = str(await post_moderation(post_text)).strip()
 
     if moderation_result.lower() == "pass":
         await schedule_approved_post(message, state, message.chat.id, username, post_text)
