@@ -69,6 +69,16 @@ def btn_approval(post_id):
     return create_inline_keyboard([[btn_1, btn_2],[btn_3]])
 
 
+def btn_add_username(username: str):
+    """Предложение прикрепить свой @username к вакансии без контактов"""
+
+    btn_1 = InlineKeyboardButton(text=f"📎 Добавить @{username}", callback_data="contactAddUsername")
+    btn_2 = InlineKeyboardButton(text="👮 Отправить на ручную проверку", callback_data="contactManualReview")
+    btn_3 = InlineKeyboardButton(text="❌ Отменить", callback_data="contactCancel")
+
+    return create_inline_keyboard([[btn_1], [btn_2], [btn_3]])
+
+
 def btn_plug(verdict):
 
     btn_1 = InlineKeyboardButton(text=f'{verdict}',callback_data="plug")
