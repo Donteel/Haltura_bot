@@ -34,3 +34,8 @@ class PaymentState(StatesGroup):
     payment_state = State()
     awaiting_email = State()
 
+
+
+class ReminderState(StatesGroup):
+    # вакансия из напоминания отправлена на проверку, ждём результат
+    sending = State()

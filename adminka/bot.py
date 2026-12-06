@@ -3,7 +3,8 @@ import logging
 
 from aiogram.types import BotCommand
 
-from .admin_handlers import main_handlers, broadcast_handler, limit_remote_handlers, verified_handlers
+from .admin_handlers import main_handlers, broadcast_handler, limit_remote_handlers, verified_handlers, \
+    reminder_handlers
 from .ad_utils.bot_instance import dp,bot
 from database.base_model import create_tables
 
@@ -14,6 +15,7 @@ async def main():
     dp.include_router(broadcast_handler.broadcast_router)
     dp.include_router(limit_remote_handlers.limit_router)
     dp.include_router(verified_handlers.verified_router)
+    dp.include_router(reminder_handlers.reminders_router)
 
     await create_tables()
 
@@ -29,6 +31,7 @@ async def main():
             BotCommand(command="unverify", description="Снять пометку: /unverify ID"),
             BotCommand(command="verified", description="Проверенные работодатели"),
             BotCommand(command="regulars", description="Постоянники: /regulars 180 30 3"),
+            BotCommand(command="reminders", description="Напоминания работодателям"),
         ])
         await dp.start_polling(bot, dispatcher=dp, polling_timeout=60)
 

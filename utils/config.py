@@ -11,6 +11,7 @@ from aiogram.fsm.storage.redis import RedisStorage
 from database.crud.message_management import MessageManagementBase
 from database.crud.payment_management import PaymentManagementBase
 from database.crud.post_management import PostManagementBase
+from database.crud.reminder_management import ReminderManagement
 from database.crud.service_management import ServiceManagement
 from database.crud.user_management import UserManagementBase
 from database.crud.verified_management import VerifiedEmployerManagement
@@ -32,6 +33,7 @@ orm_messages = MessageManagementBase()
 orm_payments = PaymentManagementBase()
 orm_services = ServiceManagement()
 orm_verified = VerifiedEmployerManagement()
+orm_reminders = ReminderManagement()
 
 r = Redis.from_url('redis://localhost:6379/15')
 

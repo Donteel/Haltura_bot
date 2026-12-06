@@ -188,6 +188,42 @@ class VerifiedEmployerModel(AbstractModel):
     granted_by = mapped_column(BigInteger, nullable=True)
 
 
+class ReminderStateModel(AbstractModel):
+    """Состояние напоминаний работодателю о возвращении в бот.
+
+    Отдельная таблица, чтобы create_all создал её в существующей базе без миграций.
+    Строка появляется при первом напоминании.
+    """
+    __tablename__ = 'reminder_state'
+
+    user_id = mapped_column(BigInteger,
+                            ForeignKey(UserModel.id, ondelete='CASCADE'),
+                            unique=True,
+                            nullable=False)
+    # когда отправили последнее напоминание
+    last_sent_at: Mapped[Optional[datetime.datetime]] = mapped_column(nullable=True)
+    # сколько напоминаний подряд остались без реакции
+    ignored_count: Mapped[int] = mapped_column(nullable=False, default=0)
+    # нажал «Не напоминать»
+    unsubscribed: Mapped[bool] = mapped_column(nullable=False, default=False)
+    # заблокировал бота: пишем снова, только когда он сам вернётся
+    blocked: Mapped[bool] = mapped_column(nullable=False, default=False)
+
+
+class ReminderLogModel(AbstractModel):
+    """Журнал отправленных напоминаний: для статистики /reminders в админке."""
+    __tablename__ = 'reminder_logs'
+
+    user_id = mapped_column(BigInteger,
+                            ForeignKey(UserModel.id, ondelete='CASCADE'),
+                            nullable=False,
+                            index=True)
+    # повод напоминания: starter / balance / cadence / comeback
+    reason: Mapped[str] = mapped_column(nullable=False)
+    # последняя нажатая кнопка: repeat / new / off
+    action: Mapped[Optional[str]] = mapped_column(nullable=True)
+
+
 async def create_tables():
     # Создание всех таблиц на основе моделей
     async with engine.begin() as conn:

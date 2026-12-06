@@ -320,26 +320,36 @@ async def send_to_manual_review(message: Message, state: FSMContext,
 @user_router.message(F.text,NewPost.awaiting_finished_post)
 async def awaiting_post(message: Message,state:FSMContext):
 
-    await message.answer('Сейчас я проверю твою вакансию...')
-
-    tg_username = message.from_user.username
-    username = tg_username or "Неизвестно"
-    # admin_data = await action_orm.get_admins_id()
     user_data = await state.get_data()
     post_text = user_data.get('post_text',message.text)
 
-    if VERIFIED_SKIP_AI_CHECK and await orm_verified.is_verified(message.chat.id):
+    await check_and_publish(message, state, message.chat.id, message.from_user.username, post_text)
+
+
+async def check_and_publish(message: Message, state: FSMContext,
+                            user_id: int, tg_username: str | None, post_text: str) -> None:
+    """
+    Проверяет вакансию и отправляет её в публикацию или на ручную проверку.
+
+    message — сообщение в чате с пользователем, на него бот отвечает.
+    Используется и для обычной отправки, и для повтора вакансии из напоминания.
+    """
+    await message.answer('Сейчас я проверю твою вакансию...')
+
+    username = tg_username or "Неизвестно"
+
+    if VERIFIED_SKIP_AI_CHECK and await orm_verified.is_verified(user_id):
         moderation_result = "pass"
     else:
         moderation_result = str(await post_moderation(post_text)).strip()
 
     if moderation_result.lower() == "pass":
-        await schedule_approved_post(message, state, message.chat.id, username, post_text)
+        await schedule_approved_post(message, state, user_id, username, post_text)
         return
 
     # Нет контактов, но у пользователя открытый username: предлагаем прикрепить его
     if tg_username and is_missing_contact(moderation_result):
-        logging.info(f"Вакансия пользователя {message.chat.id} без контактов, предлагаем @{tg_username}")
+        logging.info(f"Вакансия пользователя {user_id} без контактов, предлагаем @{tg_username}")
 
         await state.update_data(post_text=post_text, moderation_reason=moderation_result)
         await state.set_state(NewPost.awaiting_contact_choice)
@@ -352,7 +362,7 @@ async def awaiting_post(message: Message,state:FSMContext):
                              )
         return
 
-    await send_to_manual_review(message, state, message.chat.id, username, post_text, moderation_result)
+    await send_to_manual_review(message, state, user_id, username, post_text, moderation_result)
 
 
 # Пользователь согласился прикрепить свой @username
