@@ -11,6 +11,13 @@ from database.base_model import VerifiedEmployerModel, UserModel, PostModel, Bla
 from database.session_config import AsyncSessionLocal, with_session
 
 
+# Функция «Проверенный работодатель» отключена (2026-12-08).
+# Пометка не показывается в канале и у админов, услуга скрыта из /shop,
+# моментальной публикации нет, админ-команды /verify /unverify /verified /regulars
+# не подключены. Таблица verified_employers и её данные не удаляются:
+# чтобы вернуть функцию, поставь True и раскомментируй verified_router в adminka/bot.py.
+VERIFIED_ENABLED = False
+
 # Платная услуга «Проверенный работодатель». Строка в таблице services
 # создаётся при запуске бота (см. ServiceManagement.ensure_service).
 VERIFIED_SERVICE_NAME = "Пометка «Проверенный работодатель»"

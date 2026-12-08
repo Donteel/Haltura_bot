@@ -22,9 +22,11 @@ def btn_home():
     btn_1 = KeyboardButton(text='📤 Отправить готовую')
     btn_2 = KeyboardButton(text='📝 Создать вручную')
     btn_3 = KeyboardButton(text='❌ Закрыть вакансию')
-    btn_4 = KeyboardButton(text='📜 Правила')
+    btn_4 = KeyboardButton(text='🛒 Магазин')
+    btn_5 = KeyboardButton(text='📜 Правила')
+    btn_6 = KeyboardButton(text='❓ Помощь')
 
-    return create_reply_keyboard((btn_1, btn_2, btn_3, btn_4))
+    return create_reply_keyboard((btn_1, btn_2, btn_3, btn_4, btn_5, btn_6), adjust=2)
 
 
 def btn_admins(links: list[str:str]):
@@ -174,3 +176,28 @@ def btn_services(service_list: list[tuple]):
         btn_list.append([plug])
 
     return create_inline_keyboard(btn_list)
+
+
+def btn_shop(service_list: list[tuple]):
+    """
+    Витрина магазина: по кнопке на каждый пакет.
+    :param service_list: кортежи (id, name, price, quan)
+    """
+    btn_list = []
+    for service_id, name, price, quan in service_list:
+        price_text = f"{int(price)}" if float(price).is_integer() else f"{price}"
+        text = f"📦 {quan} шт. — {price_text} ₽" if quan else f"⭐️ {name} — {price_text} ₽"
+        btn_list.append([InlineKeyboardButton(text=text, callback_data=f"shopPkg:{service_id}")])
+
+    if not btn_list:
+        btn_list.append([InlineKeyboardButton(text='Пакетов пока нет', callback_data='plug')])
+
+    return create_inline_keyboard(btn_list)
+
+
+def btn_shop_package(service_id: int):
+    """Карточка пакета: купить или вернуться к списку"""
+    return create_inline_keyboard([
+        [InlineKeyboardButton(text="💳 Купить", callback_data=f"shopBuy:{service_id}")],
+        [InlineKeyboardButton(text="⬅️ Все пакеты", callback_data="shopBack")],
+    ])

@@ -1,5 +1,7 @@
 from database.base_model import create_tables
-from database.crud.verified_management import VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE
+from aiogram.types import BotCommand
+
+from database.crud.verified_management import VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE, VERIFIED_ENABLED
 from utils.config import orm_services
 
 from handlers import vacancy_management, shop_handlers, buy_posts_handlers
@@ -17,7 +19,9 @@ async def main():
 
 
     await create_tables()
-    await orm_services.ensure_service(VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE, quan=0)
+    # услуга «Проверенный работодатель» отключена, см. VERIFIED_ENABLED
+    if VERIFIED_ENABLED:
+        await orm_services.ensure_service(VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE, quan=0)
     scheduler.start()
 
     dp.include_router(user_handlers.user_router)
@@ -31,6 +35,13 @@ async def main():
     try:
 
         await bot.delete_webhook(drop_pending_updates=True)
+        # меню команд, которое Telegram показывает по кнопке «/»
+        await bot.set_my_commands([
+            BotCommand(command="start", description="Главное меню"),
+            BotCommand(command="shop", description="Магазин публикаций и баланс"),
+            BotCommand(command="rules", description="Правила публикации вакансий"),
+            BotCommand(command="help", description="Помощь и связь с администраторами"),
+        ])
 
         await dp.start_polling(bot, dispatcher=dp, polling_timeout=60)
 

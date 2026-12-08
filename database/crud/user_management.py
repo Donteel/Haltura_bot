@@ -5,7 +5,7 @@ from typing import Sequence
 
 from sqlalchemy import and_, Row
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.orm import Mapped
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 
@@ -95,6 +95,11 @@ class UserManagementBase:
 
     @with_session
     async def add_to_blacklist(self,session: AsyncSession,tg_id):
+        """Добавляет в чёрный список. False — если пользователь уже там."""
+        exists = await session.execute(select(BlackListModel.id).where(BlackListModel.user_id == tg_id))
+        if exists.scalars().first() is not None:
+            return False
+
         user = BlackListModel(user_id=tg_id)
         try:
             session.add(user)
@@ -108,9 +113,14 @@ class UserManagementBase:
 
     @with_session
     async def remove_from_blacklist(self,session: AsyncSession,tg_id):
-        stmt = session.execute(select(BlackListModel).where(BlackListModel.user_id == tg_id))
+        """Убирает из чёрного списка (все записи пользователя). False — если его там не было."""
+        stmt = await session.execute(select(BlackListModel).where(BlackListModel.user_id == tg_id))
+        records = stmt.scalars().all()
+        if not records:
+            return False
         try:
-            await session.delete(stmt)
+            for record in records:
+                await session.delete(record)
             await session.commit()
             return True
         except InvalidRequestError as e:
@@ -119,6 +129,21 @@ class UserManagementBase:
                          f'{e}'
                          )
             return False
+
+
+    @with_session
+    async def get_blacklist(self, session: AsyncSession, limit: int = 10, offset: int = 0):
+        """Страница чёрного списка, новые сверху: [(user_id, username, дата)], всего"""
+        total = await session.execute(select(func.count(func.distinct(BlackListModel.user_id))))
+        stmt = await session.execute(
+            select(BlackListModel.user_id, UserModel.username, func.max(BlackListModel.created_at))
+            .outerjoin(UserModel, UserModel.id == BlackListModel.user_id)
+            .group_by(BlackListModel.user_id, UserModel.username)
+            .order_by(func.max(BlackListModel.id).desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return [tuple(row) for row in stmt.all()], total.scalar_one()
 
 
     @with_session

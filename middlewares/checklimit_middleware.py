@@ -11,7 +11,7 @@ class CheckLimitMiddleware(BaseMiddleware):
     """
     Бесплатных ежедневных публикаций больше нет.
     Каждому работодателю (новому и старому) один раз выдаются стартовые публикации,
-    дальше публикации можно только купить (/buy_limits).
+    дальше публикации можно только купить (/shop).
     """
     def __init__(self):
         pass
@@ -28,7 +28,7 @@ class CheckLimitMiddleware(BaseMiddleware):
                     logging.info(f"Пользователю {event.chat.id} выданы стартовые публикации")
                     await event.answer(
                         f"🎁 <b>Вам начислено {STARTER_POSTS} публикаций вакансий.</b>\n"
-                        "Когда они закончатся, публикации можно докупить по команде /buy_limits"
+                        "Когда они закончатся, публикации можно докупить по команде /shop"
                     )
             except Exception as e:
                 logging.error(f"Не удалось выдать стартовые публикации {event.chat.id}: {e}")
