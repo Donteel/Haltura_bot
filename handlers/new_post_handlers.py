@@ -56,7 +56,7 @@ async def start_creating(message: Message,state: FSMContext):
     else:
         await message.answer(
             "😊 <b>У вас закончились публикации.</b> \n"
-            "Вы можете докупить <i>лимиты</i> по команде /buy_limits \n\n",
+            "Вы можете докупить <i>лимиты</i> по команде /shop \n\n",
             reply_markup=btn_home()
         )
         await state.clear()

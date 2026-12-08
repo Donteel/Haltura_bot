@@ -19,10 +19,11 @@ from middlewares.subscription_verification import SubscriptionVerificationMiddle
 
 from utils.keyboards import *
 from utils.bot_instance import bot
-from database.crud.verified_management import VERIFIED_SKIP_AI_CHECK
+from database.crud.verified_management import VERIFIED_SKIP_AI_CHECK, VERIFIED_ENABLED
 from utils.config import scheduler, orm_posts, orm_payments, orm_verified
 from utils.schedule_tasks import time_zone
 from utils.state_models import NewPost, DeactivatePostState, PaymentState
+from handlers.shop_handlers import show_shop
 from utils.config import action_orm, main_chat
 from utils.other import request_sender, post_moderation, post_publication, check_member_status, \
     manual_review_sender
@@ -49,12 +50,9 @@ user_router.message.middleware(CheckLimitMiddleware())
 async def start(message: Message):
 
 
-    await message.answer('Как вы хотите отправить вакансию?'
+    await message.answer('Как вы хотите отправить вакансию?\n'
+                         'Что умеет бот и как проходит публикация: /help'
                         ,reply_markup=btn_home())
-
-    post_count = await orm_posts.get_post_count(message.chat.id)
-
-    print(post_count)
 
 
 @user_router.message(F.text == '❌ Отменить')
@@ -85,11 +83,43 @@ async def subscribe(callback: CallbackQuery):
 
 
 
+HELP_TEXT = (
+    "❓ <b>Помощь</b>\n\n"
+    "Бот публикует вакансии в канале «Вакансии | СПБ».\n\n"
+    "<b>Кнопки меню</b>\n"
+    "📤 <b>Отправить готовую</b> — пришлите готовый текст вакансии одним сообщением.\n"
+    "📝 <b>Создать вручную</b> — бот по шагам спросит компанию, место, время, должность, "
+    "график, задачи, оплату и контакты и соберёт вакансию.\n"
+    "❌ <b>Закрыть вакансию</b> — зачеркнуть опубликованную вакансию в канале. "
+    "Понадобится номер публикации, который бот прислал после выхода вакансии.\n"
+    "🛒 <b>Магазин</b> — баланс публикаций и покупка пакетов.\n"
+    "📜 <b>Правила</b> — правила публикации вакансий.\n"
+    "❓ <b>Помощь</b> — это сообщение.\n\n"
+    "<b>Команды</b>\n"
+    "/start — главное меню\n"
+    "/shop — магазин публикаций\n"
+    "/rules — правила публикации\n"
+    "/help — помощь и связь с администраторами\n\n"
+    "<b>Как проходит публикация</b>\n"
+    "1. Каждая вакансия списывает 1 публикацию с баланса. Новым пользователям "
+    "дарим стартовые публикации, дальше их можно купить в /shop.\n"
+    "2. Вакансию проверяет автомодерация: нужны вид работы, место, оплата и контакты.\n"
+    "3. Если всё в порядке, вакансия выходит в канале через 5 минут.\n"
+    "4. Если в вакансии нет контактов, бот предложит добавить ваш @username.\n"
+    "5. Вакансию проверяет администратор, если автомодерация её не пропустила "
+    "или у вас скрыт username в Telegram. Если вакансию отклонят, "
+    "публикация вернётся на баланс, а бот пришлёт причину.\n\n"
+    "Нужна помощь? Напишите администратору 👇"
+)
+
+
 @user_router.message(Command('help'))
-async def help_func(message: Message):
-    await message.reply('Можешь связаться с нужным тебе администратором',
-                        reply_markup=btn_admins(links=await action_orm.get_admins())
-                        )
+@user_router.message(F.text == '❓ Помощь')
+async def help_func(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer(HELP_TEXT,
+                         reply_markup=btn_admins(links=await action_orm.get_admins())
+                         )
 
 
 @user_router.message(F.text == '📤 Отправить готовую')
@@ -116,7 +146,7 @@ async def create_post(message: Message,state:FSMContext):
 
         await message.answer(
             "😊 <b>У вас закончились публикации!</b> \n"
-            "Вы можете перейти в магазин по команде /shop чтобы купить публикации.",
+            "Купить публикации можно в магазине: кнопка «🛒 Магазин» или команда /shop.",
         reply_markup=btn_home())
 
         await state.clear()
@@ -132,15 +162,9 @@ async def create_post(message: Message,state:FSMContext):
 
 
 @user_router.message(Command('shop'))
+@user_router.message(F.text == '🛒 Магазин')
 async def buy_limits_for_user(message: Message, state: FSMContext):
-
-
-    await message.answer('<b>Прежде чем продолжить</b>\n'
-                         'Введите ваш Email для получения чека.\n'
-                         'Мы не сохраняем данные пользователей, вы можете не волноваться за безопасность!',
-                         reply_markup=btn_cancel())
-
-    await state.set_state(PaymentState.awaiting_email)
+    await show_shop(message, state)
 
 
 # обработчик закрытия поста
@@ -221,7 +245,8 @@ async def schedule_approved_post(message: Message, state: FSMContext,
     logging.info(f"В базу данных был записан новый пост, вот его ID {post_id}")
 
     # проверенный работодатель: публикуем сразу, без 5-минутной задержки
-    if await orm_verified.is_verified(user_id):
+    # (функция отключена флагом VERIFIED_ENABLED)
+    if VERIFIED_ENABLED and await orm_verified.is_verified(user_id):
         await action_orm.change_user_limit(user_id=user_id,
                                            post_id=post_id,
                                            action="minus"
@@ -273,10 +298,22 @@ async def schedule_approved_post(message: Message, state: FSMContext,
     await state.clear()
 
 
+HIDDEN_USERNAME_REASON = "У отправителя скрыт username в Telegram"
+
+
+def hidden_username_reason(moderation_result: str) -> str:
+    """Причина для админов: скрытый username плюс вердикт автопроверки."""
+    if moderation_result.lower() == "pass":
+        verdict = "пройдена, замечаний нет"
+    else:
+        verdict = f"не пройдена: {moderation_result}"
+    return f"{HIDDEN_USERNAME_REASON}.\nАвтопроверка: {verdict}"
+
+
 # Вакансия не прошла автопроверку: отправляем админам на ручную проверку
 async def send_to_manual_review(message: Message, state: FSMContext,
                                 user_id: int, username: str, post_text: str,
-                                reason: str) -> None:
+                                reason: str, hidden_username: bool = False) -> None:
 
     # создаём запись о вакансии, она ждёт ручной проверки администратором
     post_id = await orm_posts.create_new_post(user_id=user_id,
@@ -304,10 +341,19 @@ async def send_to_manual_review(message: Message, state: FSMContext,
                                reason=reason)
 
     # уведомить пользователя
-    await message.answer("Система не смогла автоматически одобрить вакансию, "
-                         "поэтому она отправлена администраторам на ручную проверку.\n"
-                         "<b>Причина:</b>\n"
-                         f"{html.escape(reason)}\n\n"
+    if hidden_username:
+        intro = ("👮 <b>Вакансия отправлена администраторам на ручную проверку.</b>\n"
+                 "<b>Причина:</b> в вашем профиле Telegram скрыт username, "
+                 "поэтому вакансию проверяет администратор.\n"
+                 "Чтобы в следующий раз вакансия проходила автоматически, "
+                 "задайте username в настройках Telegram.\n\n")
+    else:
+        intro = ("Система не смогла автоматически одобрить вакансию, "
+                 "поэтому она отправлена администраторам на ручную проверку.\n"
+                 "<b>Причина:</b>\n"
+                 f"{html.escape(reason)}\n\n")
+
+    await message.answer(intro +
                          "Мы сообщим вам о решении. Если вакансию отклонят, "
                          "публикация вернётся на ваш баланс.",
                          reply_markup=btn_home()
@@ -328,10 +374,19 @@ async def awaiting_post(message: Message,state:FSMContext):
     user_data = await state.get_data()
     post_text = user_data.get('post_text',message.text)
 
-    if VERIFIED_SKIP_AI_CHECK and await orm_verified.is_verified(message.chat.id):
+    if VERIFIED_ENABLED and VERIFIED_SKIP_AI_CHECK and await orm_verified.is_verified(message.chat.id):
         moderation_result = "pass"
     else:
         moderation_result = str(await post_moderation(post_text)).strip()
+
+    # Username скрыт: с работодателем нельзя связаться через Telegram и его сложно
+    # опознать, поэтому такие вакансии всегда проверяет администратор
+    if not tg_username:
+        logging.info(f"У пользователя {message.chat.id} скрыт username, вакансия идёт на ручную проверку")
+        await send_to_manual_review(message, state, message.chat.id, username, post_text,
+                                    hidden_username_reason(moderation_result),
+                                    hidden_username=True)
+        return
 
     if moderation_result.lower() == "pass":
         await schedule_approved_post(message, state, message.chat.id, username, post_text)
@@ -376,7 +431,8 @@ async def contact_add_username(callback: CallbackQuery, state: FSMContext):
     # username могли скрыть, пока вакансия ждала ответа
     if not tg_username:
         await send_to_manual_review(callback.message, state, callback.from_user.id,
-                                    "Неизвестно", post_text, reason)
+                                    "Неизвестно", post_text,
+                                    hidden_username_reason(reason), hidden_username=True)
         return
 
     post_text = attach_username(post_text, tg_username)

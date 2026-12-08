@@ -7,6 +7,7 @@ from aiogram.fsm.state import State
 from apscheduler.jobstores.base import JobLookupError
 from database.objects.message_object import MessageObject
 from utils.config import r, action_orm, gpt_key,scheduler, orm_posts, orm_messages, storage, main_chat, orm_verified
+from database.crud.verified_management import VERIFIED_ENABLED
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -16,6 +17,20 @@ from openai import OpenAI
 
 # Пометка, которая добавляется к вакансиям проверенных работодателей
 VERIFIED_MARK = "✅ <b>Проверенный работодатель</b>"
+
+
+async def verified_line_for(user_id: int) -> str:
+    """Строка с пометкой для текста вакансии. Пустая, пока функция отключена."""
+    if VERIFIED_ENABLED and await orm_verified.is_verified(int(user_id)):
+        return VERIFIED_MARK + "\n"
+    return ""
+
+
+def sender_label(username: str | None, user_id: int) -> str:
+    """Отправитель для сообщений админам: @username или ссылка на профиль по ID."""
+    if username and username != "Неизвестно":
+        return f"@{html.escape(username)}"
+    return f"<a href='tg://user?id={int(user_id)}'>username скрыт</a>"
 
 
 PROMPT = """
@@ -172,7 +187,7 @@ async def request_sender(admin_data:list[int],post_id: int, published: bool = Fa
                  f"message_id - {post.message_id}")
 
     logging.info("Начинаю рассылку по администраторам")
-    verified_line = VERIFIED_MARK + "\n" if await orm_verified.is_verified(int(post.user_id)) else ""
+    verified_line = await verified_line_for(post.user_id)
 
     if published:
         # вакансия проверенного работодателя уже в канале;
@@ -192,7 +207,7 @@ async def request_sender(admin_data:list[int],post_id: int, published: bool = Fa
                  "<u>Текст вакансии:</u>\n"
                  f"{post.post_text}\n\n"
                  f"{verified_line}"
-                 f"<u>Отправитель - @{post.username}</u>\n"
+                 f"<u>Отправитель - {sender_label(post.username, post.user_id)}</u>\n"
                  f"ID отправителя: <code>{post.user_id}</code>",
             reply_markup= btn_moderation(post.id)
         )
@@ -231,10 +246,11 @@ async def manual_review_sender(admin_data: list[int], post_id: int, reason: str)
             message_obj = await bot.send_message(
                 chat_id=admin,
                 text="<b>[Вакансия требует ручной проверки!]</b>\n\n"
-                     f"<b>Причина отказа автопроверки:</b>\n{html.escape(reason)}\n\n"
+                     f"<b>Почему на ручной проверке:</b>\n{html.escape(reason)}\n\n"
                      "<u>Текст вакансии:</u>\n"
                      f"{post.post_text}\n\n"
-                     f"<u>Отправитель - @{post.username}</u>",
+                     f"<u>Отправитель - {sender_label(post.username, post.user_id)}</u>\n"
+                     f"ID отправителя: <code>{post.user_id}</code>",
                 reply_markup=btn_approval(post.id)
             )
         except Exception as e:
@@ -260,7 +276,7 @@ async def admin_broadcast(admin_data:list[int],text:str,keyboard=btn_home) -> No
     admin_count = 0
 
     for admin_id in admin_data:
-        await bot.send_message(chat_id=admin_id,text=text,reply_markup=keyboard())
+        await bot.send_message(chat_id=admin_id,text=text,reply_markup=keyboard() if keyboard else None)
         admin_count +=1
     logging.info("Сообщение с текстом:\n"
                  f"{text} отправлено {admin_count} админам")
@@ -276,7 +292,7 @@ async def post_publication(chat_id:int,post_id) -> None:
     """
     post_data = await orm_posts.get_post(post_id)
     user_data = await action_orm.get_user(int(post_data.user_id))
-    verified_line = VERIFIED_MARK + "\n" if await orm_verified.is_verified(int(post_data.user_id)) else ""
+    verified_line = await verified_line_for(post_data.user_id)
     try:
         # отправляем вакансию в канал
         message_obj = await bot.send_message(

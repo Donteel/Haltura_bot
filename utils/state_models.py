@@ -24,6 +24,7 @@ class AdminState(StatesGroup):
     post_canceling = State()
     waiting_for_reason = State()
     action_blocked = State()
+    blacklist_add = State()
 
 
 class DeactivatePostState(StatesGroup):
