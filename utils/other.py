@@ -7,7 +7,6 @@ from aiogram.fsm.state import State
 from apscheduler.jobstores.base import JobLookupError
 from database.objects.message_object import MessageObject
 from utils.config import r, action_orm, gpt_key,scheduler, orm_posts, orm_messages, storage, main_chat, orm_verified
-from database.crud.verified_management import VERIFIED_ENABLED
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -20,8 +19,8 @@ VERIFIED_MARK = "✅ <b>Проверенный работодатель</b>"
 
 
 async def verified_line_for(user_id: int) -> str:
-    """Строка с пометкой для текста вакансии. Пустая, пока функция отключена."""
-    if VERIFIED_ENABLED and await orm_verified.is_verified(int(user_id)):
+    """Строка с пометкой «Проверенный работодатель» для текста вакансии."""
+    if await orm_verified.is_verified(int(user_id)):
         return VERIFIED_MARK + "\n"
     return ""
 

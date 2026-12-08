@@ -1,7 +1,7 @@
-from database.base_model import create_tables
 from aiogram.types import BotCommand
 
-from database.crud.verified_management import VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE, VERIFIED_ENABLED
+from database.base_model import create_tables
+from database.crud.verified_management import VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE
 from utils.config import orm_services
 
 from handlers import vacancy_management, shop_handlers, buy_posts_handlers
@@ -19,9 +19,7 @@ async def main():
 
 
     await create_tables()
-    # услуга «Проверенный работодатель» отключена, см. VERIFIED_ENABLED
-    if VERIFIED_ENABLED:
-        await orm_services.ensure_service(VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE, quan=0)
+    await orm_services.ensure_service(VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE, quan=0)
     scheduler.start()
 
     dp.include_router(user_handlers.user_router)

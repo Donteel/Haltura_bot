@@ -7,11 +7,11 @@ from aiogram import F
 from aiogram import Router
 from aiogram.fsm.context import FSMContext
 
-from database.crud.verified_management import VERIFIED_SERVICE_NAME, VERIFIED_ENABLED
+from database.crud.verified_management import VERIFIED_SERVICE_NAME
 from database.objects.service_object import ServiceObject
 from middlewares.add_user_middleware import AddUserMiddleware
 from middlewares.blacklist_middlewares import CheckBlackListMiddleWare
-from utils.config import orm_services, orm_payments, action_orm
+from utils.config import orm_services, orm_payments, action_orm, orm_verified
 from utils.keyboards import btn_cancel, btn_home, btn_shop, btn_shop_package, btn_pay_methods, btn_link
 from utils.state_models import PaymentState
 from web_server.payments import create_payment
@@ -48,22 +48,17 @@ def plural_posts(n: int) -> str:
     return f"{n} публикаций"
 
 
-def is_visible(service: tuple) -> bool:
-    """Услуга «Проверенный работодатель» скрыта, пока функция отключена."""
-    return VERIFIED_ENABLED or service[1] != VERIFIED_SERVICE_NAME
-
-
 async def get_packages() -> list[tuple]:
     """Пакеты публикаций (quan > 0), от меньшего к большему: (id, name, price, quan)"""
     services = await orm_services.get_services()
-    packages = [s for s in services if s[3] and s[3] > 0 and is_visible(s)]
+    packages = [s for s in services if s[3] and s[3] > 0]
     return sorted(packages, key=lambda s: (s[3], s[2]))
 
 
 async def get_other_services() -> list[tuple]:
     """Услуги без публикаций в составе (quan = 0)"""
     services = await orm_services.get_services()
-    return [s for s in services if not s[3] and is_visible(s)]
+    return [s for s in services if not s[3]]
 
 
 def base_unit_price(packages: list[tuple]) -> float | None:
@@ -140,6 +135,10 @@ def package_card(service: ServiceObject, base: float | None) -> str:
     else:
         text = (f"⭐️ <b>{html.escape(service.service_name)}</b>\n\n"
                 f"<b>Стоимость:</b> {format_price(service.service_price)}\n")
+        if service.service_name == VERIFIED_SERVICE_NAME:
+            text += ("\n• Пометка «✅ Проверенный работодатель» показывается во всех ваших вакансиях в канале\n"
+                     "• Вакансии публикуются сразу после автопроверки, без 5 минут ожидания\n"
+                     "• Покупается один раз, без срока действия\n")
 
     return text + "\nНажмите «💳 Купить», чтобы перейти к оплате."
 
@@ -156,8 +155,6 @@ async def get_available_service(service_id: int) -> ServiceObject | None:
         service = await orm_services.get_service_by_id(service_id)
     except Exception as e:
         logging.info(f"Услуга {service_id} не найдена: {e}")
-        return None
-    if service.service_name == VERIFIED_SERVICE_NAME and not VERIFIED_ENABLED:
         return None
     return service
 
@@ -191,6 +188,11 @@ async def buy_package(callback: CallbackQuery, state: FSMContext):
     service = await get_available_service(int(callback.data.split(":")[1]))
     if service is None:
         await callback.answer("Этот пакет больше не продаётся. Откройте /shop заново.", show_alert=True)
+        return
+
+    if (service.service_name == VERIFIED_SERVICE_NAME
+            and await orm_verified.is_verified(callback.from_user.id)):
+        await callback.answer("У вас уже есть пометка «Проверенный работодатель»!", show_alert=True)
         return
 
     await state.update_data(service_id=service.id, quantity=service.quan, user_id=callback.from_user.id)

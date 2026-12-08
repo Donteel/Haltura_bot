@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from datetime import datetime
 from aiogram.types import ReplyKeyboardRemove
 from utils.bot_instance import bot
-from database.crud.verified_management import VERIFIED_SERVICE_NAME, VERIFIED_ENABLED
+from database.crud.verified_management import VERIFIED_SERVICE_NAME
 from utils.config import orm_services, action_orm, orm_verified
 from utils.currency_dict import CUR_ID_MAP
 from utils.other import admin_broadcast
@@ -56,13 +56,7 @@ async def payment_complete(request: Request):
 
             service = await orm_services.get_service_by_id(int(service_id))
 
-            if service.service_name == VERIFIED_SERVICE_NAME and not VERIFIED_ENABLED:
-                # услуга снята с продажи, но ссылку на оплату могли открыть раньше
-                received = "Услуга «Проверенный работодатель» больше не продаётся. " \
-                           "Администратор свяжется с вами, чтобы вернуть деньги."
-                text_for_admins += (f"⚠️ Оплачена отключённая услуга «{service.service_name}», "
-                                    f"user {user_id}. Нужно оформить возврат.\n")
-            elif service.service_name == VERIFIED_SERVICE_NAME:
+            if service.service_name == VERIFIED_SERVICE_NAME:
                 # покупка пометки: granted_by=None значит «куплена»
                 await orm_verified.verify(int(user_id), granted_by=None)
                 received = "<b>Получено:</b> пометка «✅ Проверенный работодатель». " \
