@@ -19,7 +19,7 @@ from middlewares.subscription_verification import SubscriptionVerificationMiddle
 
 from utils.keyboards import *
 from utils.bot_instance import bot
-from database.crud.verified_management import VERIFIED_SKIP_AI_CHECK, VERIFIED_ENABLED
+from database.crud.verified_management import VERIFIED_SKIP_AI_CHECK
 from utils.config import scheduler, orm_posts, orm_payments, orm_verified
 from utils.schedule_tasks import time_zone
 from utils.state_models import NewPost, DeactivatePostState, PaymentState
@@ -245,8 +245,7 @@ async def schedule_approved_post(message: Message, state: FSMContext,
     logging.info(f"В базу данных был записан новый пост, вот его ID {post_id}")
 
     # проверенный работодатель: публикуем сразу, без 5-минутной задержки
-    # (функция отключена флагом VERIFIED_ENABLED)
-    if VERIFIED_ENABLED and await orm_verified.is_verified(user_id):
+    if await orm_verified.is_verified(user_id):
         await action_orm.change_user_limit(user_id=user_id,
                                            post_id=post_id,
                                            action="minus"
@@ -374,7 +373,7 @@ async def awaiting_post(message: Message,state:FSMContext):
     user_data = await state.get_data()
     post_text = user_data.get('post_text',message.text)
 
-    if VERIFIED_ENABLED and VERIFIED_SKIP_AI_CHECK and await orm_verified.is_verified(message.chat.id):
+    if VERIFIED_SKIP_AI_CHECK and await orm_verified.is_verified(message.chat.id):
         moderation_result = "pass"
     else:
         moderation_result = str(await post_moderation(post_text)).strip()
