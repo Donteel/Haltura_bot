@@ -19,7 +19,7 @@
 ```
 BRIDGE_BOT_TOKEN=токен_от_BotFather          # обязательно
 BRIDGE_ADMIN_IDS=111111111,222222222         # кто может смотреть /stats
-BRIDGE_CHANNEL_LINK=https://t.me/+gtQppDLgOT0xYWMy   # по умолчанию ссылка канала
+BRIDGE_CHANNEL_LINK=https://t.me/+d7P7PxJJoPo1ZTRi   # по умолчанию ссылка канала
 BRIDGE_TARGET_BOT_LINK=https://t.me/Haltura98_bot    # по умолчанию основной бот
 BRIDGE_DB_PATH=bridge_starts.db              # необязательно
 BRIDGE_CHANNEL_TEXT=...                      # необязательно, текст 1-го сообщения

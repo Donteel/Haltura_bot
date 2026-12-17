@@ -24,7 +24,7 @@ from bridge_bot.storage import StartsStorage
 load_dotenv()
 
 BOT_TOKEN = os.getenv("BRIDGE_BOT_TOKEN", "")
-CHANNEL_LINK = os.getenv("BRIDGE_CHANNEL_LINK", "https://t.me/+gtQppDLgOT0xYWMy")
+CHANNEL_LINK = os.getenv("BRIDGE_CHANNEL_LINK", "https://t.me/+d7P7PxJJoPo1ZTRi")
 TARGET_BOT_LINK = os.getenv("BRIDGE_TARGET_BOT_LINK", "https://t.me/Haltura98_bot")
 ADMIN_IDS = {int(x) for x in re.findall(r"-?\d+", os.getenv("BRIDGE_ADMIN_IDS", ""))}
 DB_PATH = os.getenv("BRIDGE_DB_PATH", "bridge_starts.db")
