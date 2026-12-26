@@ -258,6 +258,8 @@ def test_old_records_are_adopted(scenario):
                 PostModel(id=2, user_id=USER, post_text="ждала в памяти", job_id="b", created_at=now),
                 PostModel(id=3, user_id=USER, post_text="давно", job_id="c", created_at=now - timedelta(days=3)),
                 PostModel(id=4, user_id=USER, post_text="на проверке"),
+                PostModel(id=6, user_id=USER, post_text="20 минут назад", job_id="e",
+                          created_at=now - timedelta(minutes=20)),
                 PostModel(id=5, user_id=2, post_text="заблокирован", job_id="d", created_at=now)])
             await session.commit()
         await action_orm.add_to_blacklist(2)
@@ -265,6 +267,12 @@ def test_old_records_are_adopted(scenario):
         await other.restore_publications()
         assert (await orm_posts.get_post(1)).status == "published"
         assert await orm_publications.due_posts() == [2]
+        await other.publish_due_posts()
+        # старые невышедшие вакансии остаются как были: без публикации, возврата и сообщений
+        assert len(env.bot.to(CHANNEL)) == 1 and len(env.bot.to(USER)) == 1 and await env.balance() == 5
+        for post_id, job_id in ((3, "c"), (6, "e")):
+            post = await orm_posts.get_post(post_id)
+            assert (post.status, post.message_id, post.job_id) == ("pending", None, job_id)
     scenario(check)
 
 

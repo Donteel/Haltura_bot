@@ -275,7 +275,7 @@ class PublicationManagement:
         return post_ids
 
     @with_session
-    async def adopt_old_posts(self, session: AsyncSession, max_age: timedelta = timedelta(hours=1)) -> int:
+    async def adopt_old_posts(self, session: AsyncSession, max_age: timedelta = timedelta(minutes=15)) -> int:
         """
         Приводит в порядок записи, созданные до появления очереди.
 
