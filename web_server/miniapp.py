@@ -4,6 +4,7 @@
 Весь веб-сервер доступен из интернета, поэтому каждый запрос к API проверяет подпись
 Telegram, чёрный список и подписку на канал. Кому открыто приложение, решает MINIAPP_ACCESS.
 """
+import html
 import logging
 import time
 import zoneinfo
@@ -17,7 +18,7 @@ from aiogram.exceptions import TelegramAPIError
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, StringConstraints, model_validator
 
 from database.crud.publication_management import UserPost, utc_now
 from database.crud.verified_management import VERIFIED_SKIP_AI_CHECK
@@ -180,9 +181,22 @@ class VacancyForm(BaseModel):
 
 class Submission(BaseModel):
     key: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9-]{16,64}$")]
-    form: VacancyForm
+    # вакансия по шагам или готовый текст: заполнено что-то одно
+    form: Optional[VacancyForm] = None
+    text: Optional[text_field(MAX_POST_LENGTH)] = None
     # работодатель уверен, что контакты указаны, и просит проверить вакансию вручную
     manual_review: bool = False
+
+    @model_validator(mode="after")
+    def only_one_source(self):
+        if (self.form is None) == (self.text is None):
+            raise ValueError("Нужна либо форма, либо готовый текст")
+        return self
+
+    def post_text(self) -> str:
+        if self.form:
+            return build_post_text(self.form.model_dump())
+        return html.escape(self.text, quote=False)
 
 
 def check_rate(user_id: int) -> None:
@@ -210,7 +224,7 @@ async def submit_post(submission: Submission, employer: CurrentEmployer) -> dict
 
     try:
         check_rate(employer.id)
-        post_text = build_post_text(submission.form.model_dump())
+        post_text = submission.post_text()
         if telegram_length(plain_text(post_text)) > MAX_POST_LENGTH:
             raise refuse(422, "too_long")
         if await get_balance(employer.id) <= 0:

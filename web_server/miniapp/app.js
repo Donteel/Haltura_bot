@@ -78,8 +78,7 @@ const MESSAGES = {
   not_found: 'Вакансия не найдена.',
   cannot_write: 'Бот пока не может вам написать. Откройте чат с ботом и нажмите «Запустить».',
 };
-const say = code => {
-  const text = MESSAGES[code] || MESSAGES.server;
+const say = (code, text = MESSAGES[code] || MESSAGES.server) => {
   if (since('6.2')) tg.showAlert(text); else alert(text);
 };
 const ask = text => new Promise(resolve => {
@@ -88,7 +87,8 @@ const ask = text => new Promise(resolve => {
 const haptic = type => { if (since('6.1')) tg.HapticFeedback.notificationOccurred(type); };
 
 /* ---------- состояние ---------- */
-const EMPTY = { job_title: '', place: '', company_name: '', datatime: 'Немедленно', payment: '', unit: 'за смену', work_schedule: '', task: '', contacts: '' };
+const EMPTY = { job_title: '', place: '', company_name: '', datatime: 'Немедленно', payment: '', unit: 'за смену', work_schedule: '', task: '', contacts: '', text: '', mode: 'steps' };
+const MAX_TEXT = 3700;
 let me = null;
 let form = { ...EMPTY, ...(store.get('draft') || {}) };
 let pending = store.get('pending');   // отправка, ответ на которую ещё не получен
@@ -176,7 +176,7 @@ const showHome = () => {
         h('p', {}, `${plural(me.balance, 'публикация', 'публикации', 'публикаций')} на балансе`)),
       h('button', { type: 'button', class: 'go', onclick: openShop }, 'Пополнить'))),
     h('div', { class: 'page home' },
-      h('button', { type: 'button', class: 'btn', onclick: () => (me.balance > 0 ? showWork() : showNoBalance()) }, icon('plus'), 'Новая вакансия'),
+      h('button', { type: 'button', class: 'btn', onclick: () => (me.balance > 0 ? startVacancy() : showNoBalance()) }, icon('plus'), 'Новая вакансия'),
       h('h2', {}, 'Мои вакансии'), list, me.has_more && more),
   ], null, '#f96003');
 };
@@ -229,8 +229,9 @@ const showNoBalance = () => show(page(message('plus', 'Публикации за
 
 /* ---------- форма ---------- */
 const bar = step => h('div', { class: 'bar', role: 'img', 'aria-label': `Шаг ${step} из 3` }, [1, 2, 3].map(i => h('i', { class: i <= step ? 'on' : '' })));
-const field = (name, label, placeholder, max, multiline = false) => {
-  const input = h(multiline ? 'textarea' : 'input', { id: name, name, value: form[name], placeholder, maxLength: max, autocomplete: 'off', ...(multiline ? { rows: 2 } : { type: 'text' }) });
+const field = (name, label, placeholder, max, rows = 0) => {
+  const multiline = rows > 0;
+  const input = h(multiline ? 'textarea' : 'input', { id: name, name, value: form[name], placeholder, ...(max ? { maxLength: max } : {}), autocomplete: 'off', ...(multiline ? { rows } : { type: 'text' }) });
   const grow = () => { if (multiline) { input.style.height = 'auto'; input.style.height = `${input.scrollHeight + 3}px`; } };
   input.addEventListener('input', () => {
     form[name] = input.value;
@@ -265,21 +266,37 @@ const filled = names => {
   return !first;
 };
 
+const setMode = mode => { form.mode = mode; saveForm(); startVacancy(); };
+const startVacancy = () => (form.mode === 'text' ? showText() : showWork());   // открывается способ, выбранный в прошлый раз
+const noUsernameHint = () => !me.username && h('p', { class: 'hint' }, 'В вашем профиле Telegram нет username, поэтому вакансию проверит администратор.');
+
+const showText = () => {
+  const [label, input] = field('text', 'Текст вакансии', 'Вставьте или напишите вакансию целиком', 0, 9);
+  show(page(h('h1', {}, 'Ваш текст'), h('p', { class: 'sub' }, 'Опубликуем как есть. Не забудьте оплату и контакты.'),
+    label, input, noUsernameHint(),
+    foot(button('Посмотреть вакансию', () => {
+      const extra = form.text.trim().length - MAX_TEXT;
+      if (extra > 0) say('too_long', `Текст длиннее, чем можно, на ${extra} ${plural(extra, 'символ', 'символа', 'символов')}. Сократите его.`);
+      else if (filled(['text'])) showPreview();
+    }), button('Заполнить по шагам', () => setMode('steps'), 'soft'))), loadHome);
+};
+
 const showWork = () => show(page(bar(1), h('h1', {}, 'Кто вам нужен?'),
   field('job_title', 'Должность или вид работы', 'Например, грузчик на склад', 100),
   field('place', 'Город и район', 'Санкт-Петербург, Парнас', 150),
   field('company_name', 'Компания или место работы', 'Название или адрес', 150),
   h('label', {}, 'Когда приступать'),
   chips('datatime', [['Сразу', 'Немедленно'], ['На неделе', 'В течение недели'], ['Обсудим', 'В удобное время']]),
-  foot(button('Дальше', () => filled(['job_title', 'place', 'company_name']) && showTerms()))), loadHome);
+  foot(button('Дальше', () => filled(['job_title', 'place', 'company_name']) && showTerms()),
+    button('У меня готовый текст', () => setMode('text'), 'soft'))), loadHome);
 
 const showTerms = () => show(page(bar(2), h('h1', {}, 'Какие условия?'),
   field('payment', 'Оплата', '3 500 ₽ или «по договорённости»', 100),
   chips('unit', [['За час', 'за час'], ['За смену', 'за смену'], ['За всё', 'за весь заказ']], 'gap'),
-  field('work_schedule', 'График', '27 декабря, с 9:00 до 18:00', 300, true),
-  field('task', 'Что нужно делать', 'Коротко опишите задачи', 2500, true),
+  field('work_schedule', 'График', '27 декабря, с 9:00 до 18:00', 300, 2),
+  field('task', 'Что нужно делать', 'Коротко опишите задачи', 2500, 2),
   field('contacts', 'Как с вами связаться', 'Телефон или @username', 200),
-  !me.username && h('p', { class: 'hint' }, 'В вашем профиле Telegram нет username, поэтому вакансию проверит администратор.'),
+  noUsernameHint(),
   foot(button('Посмотреть вакансию', () => filled(['payment', 'work_schedule', 'task', 'contacts']) && showPreview()))), showWork);
 
 /* «3500» → «3 500 ₽ за смену»; оплату, написанную словами, не меняем */
@@ -291,30 +308,34 @@ const paymentText = () => {
   return `${/^от/i.test(text) ? 'от ' : ''}${money(match[1])}${match[2] ? `–${money(match[2])}` : ''} ₽ ${form.unit}`;
 };
 const ready = () => {
-  const { unit, ...fields } = form;
-  return Object.fromEntries(Object.entries({ ...fields, payment: paymentText() }).map(([key, value]) => [key, value.trim()]));
+  if (form.mode === 'text') return { text: form.text.trim() };
+  const { unit, text, mode, ...fields } = form;
+  return { form: Object.fromEntries(Object.entries({ ...fields, payment: paymentText() }).map(([key, value]) => [key, value.trim()])) };
 };
 const previewText = data => [['📍 Локация:', data.place], ['🏢 Компания / Работодатель:', data.company_name], ['⏳ Срочность:', data.datatime],
   ['💼 Должность / Вид работы', data.job_title], ['🕒 График работы:', data.work_schedule], ['📋 Обязанности:', data.task],
   ['💸 Зарплата:', data.payment], ['📱 Контакты для связи:', data.contacts]];
 
 const showPreview = () => {
-  const data = ready();
+  const vacancy = ready();
+  const content = vacancy.form
+    ? previewText(vacancy.form).flatMap(([label, value], i) => [i ? '\n\n' : '', h('b', {}, label), `\n${value}`])
+    : vacancy.text;
   const publish = button('Опубликовать', async () => {
     publish.disabled = true;
     await canWrite();               // без разрешения бот не сможет прислать уведомление, но вакансия выйдет
-    send(data);
+    send(vacancy);
   });
-  show(page(bar(3), h('h1', {}, 'Всё верно?'), h('p', { class: 'sub' }, 'Так вакансию увидят в канале'),
-    h('div', { class: 'card text' }, previewText(data).flatMap(([label, value], i) => [i ? '\n\n' : '', h('b', {}, label), `\n${value}`])),
-    foot(h('p', { class: 'note' }, `Спишется 1 публикация из ${me.balance}`), publish)), showTerms);
+  show(page(vacancy.form && bar(3), h('h1', {}, 'Всё верно?'), h('p', { class: 'sub' }, 'Так вакансию увидят в канале'),
+    h('div', { class: 'card text' }, content),
+    foot(h('p', { class: 'note' }, `Спишется 1 публикация из ${me.balance}`), publish)), vacancy.form ? showTerms : showText);
 };
 
 /* ---------- отправка ----------
    Ключ отправки сохраняется до ответа сервера. При обрыве связи запрос повторяется
    с тем же ключом, поэтому вторая вакансия не появится и баланс не спишется дважды. */
-const send = (data, manual = false) => {
-  pending = { key: newKey(), form: data, manual_review: manual, at: Date.now() };
+const send = (vacancy, manual = false) => {
+  pending = { key: newKey(), vacancy, manual_review: manual, at: Date.now() };
   store.set('pending', pending);
   deliver();
 };
@@ -325,8 +346,8 @@ const deliver = async () => {
   for (;;) {
     let result;
     try {
-      const { key, form: data, manual_review } = pending;
-      result = await api('posts', { key, form: data, manual_review }, 200000);
+      const { key, vacancy, manual_review } = pending;
+      result = await api('posts', { key, ...vacancy, manual_review }, 200000);
     } catch (error) {
       if (['network', 'server', 'telegram'].includes(error.code)) {
         if (id === screenId) showLostConnection();
@@ -346,9 +367,9 @@ const deliver = async () => {
     }
     const sent = pending;
     finishSending();
-    if (result.status === 'needs_contact') { if (id === screenId) showNeedsContact(sent.form); return; }
+    if (result.status === 'needs_contact') { if (id === screenId) showNeedsContact(sent.vacancy); return; }
 
-    form = { ...EMPTY, contacts: form.contacts, place: form.place, company_name: form.company_name };
+    form = { ...EMPTY, contacts: form.contacts, place: form.place, company_name: form.company_name, mode: form.mode };
     saveForm();
     if (me) me.balance = result.balance;
     haptic('success');
@@ -360,15 +381,20 @@ const showLostConnection = () => show(page(
   message('clock', 'Связь прервалась', 'Вакансия могла уже отправиться. Проверим: второй раз она не создастся и публикация не спишется.'),
   foot(button('Проверить', deliver), button('К моим вакансиям', loadHome, 'soft'))));
 
-const showNeedsContact = data => {
-  const own = me && me.username && !data.contacts.includes(`@${me.username}`);
+const showNeedsContact = vacancy => {
+  const source = vacancy.form ? vacancy.form.contacts : vacancy.text;
+  const own = me && me.username && !source.includes(`@${me.username}`);
+  const edit = me ? (vacancy.form ? showTerms : showText) : loadHome;
+  const addUsername = () => {
+    if (vacancy.form) form.contacts = `${source}, @${me.username}`.slice(0, 200);
+    else form.text = `${source}\n\n📱 Связь в Telegram: @${me.username}`;
+    saveForm();
+    send(vacancy.form ? { form: { ...vacancy.form, contacts: form.contacts } } : { text: form.text });
+  };
   show(page(message('close', 'Не нашли контакты', 'Соискатели не поймут, как с вами связаться. Публикация не списана.'),
-    foot(own && button(`Добавить @${me.username}`, () => {
-      form.contacts = `${data.contacts}, @${me.username}`.slice(0, 200);
-      saveForm();
-      send({ ...data, contacts: form.contacts });
-    }), button('Исправить контакты', me ? showTerms : loadHome, own ? 'soft' : ''),
-    button('Контакты верные, отправить на проверку', () => send(data, true), 'soft'))), me ? showTerms : loadHome);
+    foot(own && button(`Добавить @${me.username}`, addUsername),
+      button(vacancy.form ? 'Исправить контакты' : 'Исправить текст', edit, own ? 'soft' : ''),
+      button('Контакты верные, отправить на проверку', () => send(vacancy, true), 'soft'))), edit);
 };
 
 /* ---------- одна вакансия ---------- */
@@ -434,7 +460,7 @@ const start = async () => {
   if (since('6.1')) tg.BackButton.onClick(() => goBack && goBack());
 
   // ответ на недавнюю отправку не дошёл: узнаём, чем она закончилась. Старую не повторяем, человек её уже не ждёт
-  if (pending && pending.key && Date.now() - pending.at < 6e5) {
+  if (pending && pending.vacancy && Date.now() - pending.at < 6e5) {
     try { me = await api('me'); } catch (error) { showProblem(error); return; }
     deliver();
     return;
