@@ -234,6 +234,27 @@ def test_bad_forms_and_limits(scenario):
     scenario(check)
 
 
+def test_ready_text(scenario):
+    async def check(env, api):
+        async def send(**body):
+            return await api.call("posts", {"key": str(uuid.uuid4()), **body})
+        text = "Нужен повар <30 лет & опыт\n\n3000 ₽, @boss"
+        status, body = await send(text=f"  {text}\n")
+        assert status == 200 and body["balance"] == 4
+        assert (body["post"]["title"], body["post"]["text"]) == ("Нужен повар <30 лет & опыт", text)
+        await env.make_due()
+        await publish_due_posts()
+        assert "повар &lt;30 лет &amp; опыт" in env.bot.to(-100)[0]
+
+        assert (await send(text="😀" * 1850))[0] == 200
+        status, body = await send(text="😀" * 1851)
+        assert status == 422 and body["detail"]["code"] == "too_long"
+        for wrong in ({}, {"text": "  "}, {"text": text, "form": FORM}):
+            assert (await send(**wrong))[0] == 422
+        assert await env.balance() == 3
+    scenario(check)
+
+
 # ---------- список и закрытие
 
 def test_list_shows_only_own_posts_with_pages(scenario):
