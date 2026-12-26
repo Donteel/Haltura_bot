@@ -1,4 +1,3 @@
-import logging
 import zoneinfo
 from datetime import datetime
 from typing import Optional
@@ -25,25 +24,6 @@ class PostManagementBase:
 
     def __del__(self):
         self.__instance = None
-
-
-    @with_session
-    async def create_new_post(self,session: AsyncSession,post_text,user_id,username):
-
-        post = PostModel(
-            post_text= post_text,
-            user_id = user_id,
-            username=username
-        )
-
-        try:
-            session.add(post)
-            await session.commit()
-            return post.id
-
-        except Exception as e:
-            logging.error(e)
-            await session.rollback()
 
 
     @with_session
@@ -75,62 +55,11 @@ class PostManagementBase:
 
 
     @with_session
-    async def addJobId_to_post(self,session: AsyncSession,post_id:int,job_id: str):
-        """
-        Метод добавляет JobID к записи поста
-        :param session: объект сессии
-        :param post_id: Id поста
-        :param job_id: job_id задачи на публикацию
-        :return: bool
-        """
-        stmt = await session.execute(
-            select(PostModel).where(PostModel.id == post_id)
-            )
-
-        result = stmt.scalars().first()
-        if result:
-            result.job_id = job_id
-            await session.commit()
-            return True
-        return False
-
-
-    @with_session
-    async def addMessageId_to_post(self,session: AsyncSession,post_id:int,message_id:int):
-        """
-        Метод добавляет message_id к записи на публикации.
-        :param session: объект сессии
-        :param post_id: id записи в бд
-        :param message_id: message_id публикации
-        :return: bool
-        """
-        stmt = await session.execute(select(PostModel).where(PostModel.id == post_id))
-        result = stmt.scalars().first()
-        if result:
-            result.message_id = message_id
-            await session.commit()
-            return True
-        return False
-
-
-    @with_session
     async def remove_post(self,session: AsyncSession,post_id):
         stmt = await session.execute(select(PostModel).where(PostModel.id == post_id))
         result = stmt.scalars().first()
         if result:
             await session.delete(result)
-            await session.commit()
-            return True
-        await session.rollback()
-        return False
-
-
-    @with_session
-    async def change_post_status(self, session: AsyncSession, post_id, status):
-        stmt = await session.execute(select(PostModel).where(PostModel.id == post_id))
-        result = stmt.scalars().first()
-        if result:
-            result.status = status
             await session.commit()
             return True
         await session.rollback()

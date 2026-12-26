@@ -1,6 +1,8 @@
+import html
+
 from aiogram.types import Message
 from aiogram import F
-from handlers.user_handlers import awaiting_post
+from handlers.user_handlers import submit_from_chat
 from middlewares.add_user_middleware import AddUserMiddleware
 from middlewares.blacklist_middlewares import CheckBlackListMiddleWare
 from middlewares.subscription_verification import SubscriptionVerificationMiddleware
@@ -9,7 +11,7 @@ from utils.keyboards import *
 from aiogram import Router
 from utils.state_models import NewPost
 from aiogram.fsm.context import FSMContext
-from utils.other import request_sender, post_moderation
+from utils.submission import MAX_POST_LENGTH, telegram_length
 
 
 create_post_router = Router()
@@ -119,7 +121,9 @@ async def awaiting_payment(message: Message,state: FSMContext):
 @create_post_router.message(NewPost.contacts)
 async def awaiting_contacts(message: Message,state: FSMContext):
     await state.update_data(contacts=message.text)
-    data  = await state.get_data()
+    # пользователь мог написать «<» или «&»: без экранирования Telegram отклонит вакансию
+    data = {key: html.escape(value, quote=False) if isinstance(value, str) else value
+            for key, value in (await state.get_data()).items()}
 
     new_post =  f"📍 <b>Локация:</b>\n"\
                 f"{data['place']}\n"\
@@ -145,6 +149,15 @@ async def awaiting_contacts(message: Message,state: FSMContext):
                 f"📱 <b>Контакты для связи:</b>\n"\
                 f"{data['contacts']}"
 
+    length = telegram_length(html.unescape(new_post))
+    if length > MAX_POST_LENGTH:
+        await state.clear()
+        await message.answer(f"Вакансия получилась слишком длинной: {length} символов, "
+                             f"а можно не больше {MAX_POST_LENGTH}.\n"
+                             "Создайте её заново и сократите описание.",
+                             reply_markup=btn_home())
+        return
+
     await state.update_data(post_text=new_post)
 
     await message.answer(new_post)
@@ -157,7 +170,8 @@ async def awaiting_contacts(message: Message,state: FSMContext):
 @create_post_router.message(NewPost.pending_confirmation,F.text == "✅ Подтвердить")
 async def awaiting_pending_confirmation(message: Message,state: FSMContext):
 
-    await awaiting_post(message,state)
+    post_text = (await state.get_data()).get('post_text')
+    await submit_from_chat(message, state, post_text, NewPost.pending_confirmation)
 
 
 

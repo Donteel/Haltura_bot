@@ -3,15 +3,15 @@ import zoneinfo
 from datetime import datetime
 from typing import Sequence
 
-from sqlalchemy import and_, Row
+from sqlalchemy import Row
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func
+from sqlalchemy import select, func, insert, update
 from sqlalchemy.orm import Mapped
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 
-from database.base_model import UserModel,AdminModel, BlackListModel, UserLimitsModel, ExtraLimitsModel, LimitLogsModel, \
+from database.base_model import UserModel,AdminModel, BlackListModel, UserLimitsModel, ExtraLimitsModel, \
     StarterGrantModel
-from database.objects.limit_object import LimitObject
+from database.crud.publication_management import add_extra
 from database.objects.user_object import UserObject
 from database.session_config import AsyncSessionLocal, with_session
 
@@ -222,36 +222,22 @@ class UserManagementBase:
         покупкой), а остаток старого ежедневного лимита обнуляется.
         Повторный вызов ничего не делает. Возвращает True, если выдача произошла.
         """
-        granted = await session.execute(
-            select(StarterGrantModel).where(StarterGrantModel.user_id == user_id)
-        )
-        if granted.scalar_one_or_none() is not None:
-            return False
-
-        extra = (await session.execute(
-            select(ExtraLimitsModel).where(ExtraLimitsModel.user_id == user_id)
-        )).scalar_one_or_none()
-
-        if extra is None:
-            session.add(ExtraLimitsModel(user_id=user_id, daily_limit=quantity))
-        else:
-            extra.daily_limit += quantity
-
-        daily = (await session.execute(
-            select(UserLimitsModel).where(UserLimitsModel.user_id == user_id)
-        )).scalars().all()
-        for row in daily:
-            row.daily_limit = 0
-
-        session.add(StarterGrantModel(user_id=user_id, quantity=quantity))
-
+        # сначала отметка о выдаче: user_id в ней уникален, поэтому из двух
+        # одновременных запросов публикации начислит только один
         try:
-            await session.commit()
-            return True
+            await session.execute(insert(StarterGrantModel).values(user_id=user_id, quantity=quantity))
         except IntegrityError:
-            # параллельный запрос уже выдал стартовые публикации
             await session.rollback()
             return False
+
+        await add_extra(session, user_id, quantity)
+        await session.execute(
+            update(UserLimitsModel).where(UserLimitsModel.user_id == user_id)
+            .values(daily_limit=0)
+            .execution_options(synchronize_session=False)
+        )
+        await session.commit()
+        return True
 
     @with_session
     async def get_user_limit(self, session: AsyncSession, user_id) -> Mapped[int] | None:
@@ -284,196 +270,11 @@ class UserManagementBase:
     @with_session
     async def change_extra_limit(self, session: AsyncSession,
                                  user_id: int,
-                                 action:str=False,
-                                 limit=None) -> Mapped[int] | int:
-
-        # получаем объект лимита пользователя
-        stmt = await session.execute(
-            select(ExtraLimitsModel).where(
-                ExtraLimitsModel.user_id == user_id
-            )
-        )
-        extra_limit = stmt.scalar_one_or_none()
-
-        if extra_limit:
-            try:
-                match action:
-                    case "minus":
-                        if extra_limit.daily_limit <= 0:
-                            pass
-                        else:
-                            extra_limit.daily_limit -= limit if limit else 1
-                    case "plus":
-                        extra_limit.daily_limit += limit if limit else 1
-
-                await session.commit()
-                return True
-            except Exception as e:
-                logging.error(f"Ошибка добавления лимита {limit}",
-                              e.__dict__)
-                return False
-        else:
-            extra_limit = ExtraLimitsModel(
-                user_id=user_id,
-                daily_limit=limit if limit >= 0 else 0
-            )
-            try:
-                session.add(extra_limit)
-                await session.commit()
-            except Exception as e:
-                logging.error("Не удалось добавить запись о дополнительных лимитах пользователя",
-                              e.__dict__
-                              )
-
-    @staticmethod
-    def choice_limit_type(daily_limit,extra_limit):
-        limit_type = ""
-
-        if daily_limit is not None and daily_limit.daily_limit > 0:
-            limit_type = 'daily'
-        else:
-            if extra_limit is not None and extra_limit.daily_limit > 0:
-                limit_type = 'extra'
-
-        return limit_type
-
-
-    @with_session
-    async def change_user_limit(self,session: AsyncSession,
-                                user_id,
-                                post_id: int,
-                                action: str,
-                                quantity:int = False,
-                                ) -> None:
-        """
-        Метод для динамического управления лимитом пользователя.
-        """
-
-
-        log_data = {
-            "type": "",
-            "post_id": post_id,
-            "user_id": user_id,
-            "status": ""
-        }
-
-        stmt_1 = await session.execute(
-            select(UserLimitsModel).where(
-                UserLimitsModel.user_id == user_id
-            )
-        )
-
-        stmt_2 = await session.execute(
-            select(ExtraLimitsModel).where(
-                ExtraLimitsModel.user_id == user_id
-            )
-        )
-
-        daily_limit = stmt_1.scalar_one_or_none()
-        extra_limit = stmt_2.scalar_one_or_none()
-
-        # определение типа лимита
-        limit_type = self.choice_limit_type(daily_limit, extra_limit)
-
-        match action:
-            # удаление лимитов
-            case "minus":
-
-                status = "deleted"
-
-                if limit_type == "daily":
-                    # отнимаем нужное количество
-                    daily_limit.daily_limit -= 1
-                    await session.commit()
-
-                elif limit_type == "extra":
-                    # отнимаем нужное количество
-                    extra_limit.daily_limit -= 1
-                    await session.commit()
-
-                # определяем данные для логирования
-                log_data["type"] = limit_type
-                log_data["status"] =  status
-
-                log_obj = LimitObject.model_validate(log_data)
-
-                await self.add_limit_log(log_obj)
-
-            # возвращение лимитов
-            case "plus":
-                status = "added"
-                log_obj = await self.get_limit_log(
-                    post_id=post_id,
-                    user_id=user_id
-                )
-                if log_obj is None:
-                    logging.error(f"Нет лога списания для поста {post_id}, лимит не возвращён")
-                    return
-
-                if log_obj.type == 'daily':
-                    # ежедневных лимитов больше нет — возвращаем на основной баланс
-                    if extra_limit is None:
-                        session.add(ExtraLimitsModel(user_id=user_id,
-                                                     daily_limit=quantity if quantity else 1))
-                    else:
-                        extra_limit.daily_limit += quantity if quantity else 1
-
-                elif log_obj.type == 'extra':
-                    extra_limit.daily_limit += quantity if quantity else 1
-
-                    # определяем данные для логирования
-                    log_data["type"] = limit_type
-                    log_data["status"] = status
-
-                    log_obj = LimitObject.model_validate(log_data)
-
-                    await self.add_limit_log(log_obj)
-
-                await session.commit()
-
-            case False:
-                pass
-
-
-
-
-    @with_session
-    async def add_limit_log(self,
-                            session:AsyncSession,
-                            limit_obj: LimitObject) -> LimitObject | None:
-
-        limit_log = LimitLogsModel(
-            user_id=limit_obj.user_id,
-            post_id=limit_obj.post_id,
-            type=limit_obj.type,
-            status=limit_obj.status
-        )
-        try:
-            session.add(limit_log)
-            await session.commit()
-
-            limit_log = LimitObject.model_validate(limit_log.__dict__)
-            return limit_log
-
-        except Exception as e:
-            logging.error("Ошибка добавления лога для лимита",
-                          e.__dict__
-                          )
-
-    @with_session
-    async def get_limit_log(self,session:AsyncSession,
-                            post_id:int,
-                            user_id:int) -> LimitObject | None:
-        stmt = await session.execute(
-            select(LimitLogsModel).where(
-                and_(
-                    LimitLogsModel.post_id == post_id,
-                    LimitLogsModel.user_id == user_id
-                )
-            )
-        )
-
-        user_log = stmt.scalar_one_or_none()
-        if user_log:
-            user_log = LimitObject.model_validate(user_log.__dict__)
-            return user_log
+                                 action: str,
+                                 limit: int = 1) -> bool:
+        """Меняет баланс публикаций: action "plus" или "minus". Ниже нуля баланс не опускается."""
+        if action not in ("plus", "minus"):
+            raise ValueError(f"Неизвестное действие с балансом: {action}")
+        await add_extra(session, user_id, limit if action == "plus" else -limit)
+        await session.commit()
+        return True

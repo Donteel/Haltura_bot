@@ -1,5 +1,3 @@
-from apscheduler.executors.pool import ThreadPoolExecutor
-from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from dotenv import load_dotenv
@@ -11,6 +9,7 @@ from aiogram.fsm.storage.redis import RedisStorage
 from database.crud.message_management import MessageManagementBase
 from database.crud.payment_management import PaymentManagementBase
 from database.crud.post_management import PostManagementBase
+from database.crud.publication_management import PublicationManagement
 from database.crud.service_management import ServiceManagement
 from database.crud.user_management import UserManagementBase
 from database.crud.verified_management import VerifiedEmployerManagement
@@ -32,17 +31,10 @@ orm_messages = MessageManagementBase()
 orm_payments = PaymentManagementBase()
 orm_services = ServiceManagement()
 orm_verified = VerifiedEmployerManagement()
+orm_publications = PublicationManagement()
 
 r = Redis.from_url('redis://localhost:6379/15')
 
-
-
-
-job_stories = {
-    'default': SQLAlchemyJobStore(url='sqlite:///jobs.db'),
-}
-
-executor = {
-    'default': ThreadPoolExecutor(max_workers=10)
-}
-scheduler = AsyncIOScheduler(job_stories=job_stories, executor=executor)
+# Планировщик живёт в памяти и только запускает повторяющиеся задачи.
+# Вакансии, ждущие публикации, хранятся в базе: таблица publication_queue.
+scheduler = AsyncIOScheduler()

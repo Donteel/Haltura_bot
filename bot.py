@@ -9,6 +9,7 @@ from handlers import user_handlers, new_post_handlers
 
 from utils.schedule_tasks import scheduler
 from utils.bot_instance import dp, bot
+from utils.other import restore_publications
 
 import asyncio
 import logging
@@ -20,6 +21,7 @@ async def main():
 
     await create_tables()
     await orm_services.ensure_service(VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE, quan=0)
+    await restore_publications()
     scheduler.start()
 
     dp.include_router(user_handlers.user_router)
