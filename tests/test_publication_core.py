@@ -25,6 +25,7 @@ import handlers.new_post_handlers as new_post_handlers  # noqa: E402
 import handlers.user_handlers as user_handlers  # noqa: E402
 import handlers.vacancy_management as vacancy_management  # noqa: E402
 import utils.other as other  # noqa: E402
+import utils.vacancy_service as vacancy_service  # noqa: E402
 import web_server.app as web  # noqa: E402
 from database.base_model import (AdminModel, Base, OrdersModel, PostModel, PublicationQueueModel,  # noqa: E402
                                  ServiceModel, UserLimitsModel, UserModel)
@@ -126,9 +127,9 @@ def run(tmp_path, monkeypatch, scenario):
             env.moderated = text
             await asyncio.sleep(0.01)
             return env.verdict
-        for module in (other, web, vacancy_management):
+        for module in (other, web, vacancy_management, vacancy_service):
             monkeypatch.setattr(module, "bot", bot)
-        monkeypatch.setattr(user_handlers, "post_moderation", moderation)
+        monkeypatch.setattr(vacancy_service, "post_moderation", moderation)
 
         async with sessions() as session:
             session.add_all([UserModel(id=USER, username="boss"),

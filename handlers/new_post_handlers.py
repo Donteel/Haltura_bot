@@ -11,6 +11,7 @@ from utils.keyboards import *
 from aiogram import Router
 from utils.state_models import NewPost
 from aiogram.fsm.context import FSMContext
+from utils.vacancy_service import build_post_text
 from utils.submission import MAX_POST_LENGTH, telegram_length
 
 
@@ -121,33 +122,7 @@ async def awaiting_payment(message: Message,state: FSMContext):
 @create_post_router.message(NewPost.contacts)
 async def awaiting_contacts(message: Message,state: FSMContext):
     await state.update_data(contacts=message.text)
-    # пользователь мог написать «<» или «&»: без экранирования Telegram отклонит вакансию
-    data = {key: html.escape(value, quote=False) if isinstance(value, str) else value
-            for key, value in (await state.get_data()).items()}
-
-    new_post =  f"📍 <b>Локация:</b>\n"\
-                f"{data['place']}\n"\
-                "\n"\
-                f"🏢 <b>Компания / Работодатель:</b>\n"\
-                f"{data['company_name']}\n"\
-                "\n"\
-                f"⏳ <b>Срочность:</b>\n"\
-                f"{data['datatime']}\n"\
-                "\n"\
-                f"💼 <b>Должность / Вид работы</b>\n"\
-                f"{data['job_title']}\n"\
-                "\n"\
-                f"🕒 <b>График работы:</b>\n"\
-                f"{data['work_schedule']}\n"\
-                "\n"\
-                f"📋 <b>Обязанности:</b>\n"\
-                f"{data['task']}\n"\
-                "\n"\
-                f"💸 <b>Зарплата:</b>\n"\
-                f"{data['payment']}\n"\
-                "\n"\
-                f"📱 <b>Контакты для связи:</b>\n"\
-                f"{data['contacts']}"
+    new_post = build_post_text(await state.get_data())
 
     length = telegram_length(html.unescape(new_post))
     if length > MAX_POST_LENGTH:

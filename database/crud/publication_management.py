@@ -3,9 +3,10 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from sqlalchemy import select, update, delete, insert, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from database.base_model import (PostModel, PublicationQueueModel, BlackListModel, UserLimitsModel,
+from database.base_model import (AppRequestModel, PostModel, PublicationQueueModel, BlackListModel, RejectReasonModel, UserLimitsModel,
                                  ExtraLimitsModel, LimitLogsModel)
 from database.session_config import AsyncSessionLocal, with_session
 
@@ -101,6 +102,42 @@ async def refund(session: AsyncSession, post_id: int) -> bool:
     return True
 
 
+async def save_reason(session: AsyncSession, post_id: int, reason: str) -> None:
+    await session.execute(delete(RejectReasonModel).where(RejectReasonModel.post_id == post_id))
+    await session.execute(insert(RejectReasonModel).values(post_id=post_id, reason=reason))
+
+
+@dataclass
+class UserPost:
+    """Вакансия работодателя для списка «Мои вакансии»"""
+    id: int
+    post_text: str
+    created_at: datetime
+    message_id: Optional[int]
+    state: str
+    publish_at: Optional[datetime]
+    reason: Optional[str]
+
+
+def user_post_state(post: PostModel, in_queue: bool, charge_status: Optional[str]) -> str:
+    """
+    Состояние вакансии для работодателя.
+    not_published — старые записи: вакансии, потерянные до появления очереди, и те,
+    что автопроверка отклонила до появления ручной проверки.
+    """
+    if post.status == 'deactivate':
+        return "closed" if post.message_id else "cancelled"
+    if post.status == 'canceled':
+        return "rejected"
+    if post.message_id:
+        return "published"
+    if in_queue:
+        return "waiting"
+    if post.job_id is None and charge_status == CHARGED:
+        return "review"
+    return "not_published"
+
+
 class PublicationManagement:
     """
     Путь вакансии от отправки до канала.
@@ -114,11 +151,13 @@ class PublicationManagement:
 
     @with_session
     async def submit(self, session: AsyncSession, user_id: int, username: Optional[str],
-                     post_text: str, delay: Optional[timedelta]) -> Optional[int]:
+                     post_text: str, delay: Optional[timedelta],
+                     request_id: Optional[int] = None) -> Optional[int]:
         """
         Сохраняет вакансию и списывает публикацию.
 
         :param delay: через сколько публиковать; None — вакансия ждёт решения администратора
+        :param request_id: запись об отправке из мини-приложения, к ней привязывается вакансия
         :return: ID вакансии или None, если на балансе нет публикаций
         """
         post = PostModel(user_id=user_id, username=username, post_text=post_text)
@@ -128,6 +167,17 @@ class PublicationManagement:
         if not await charge(session, user_id, post.id):
             await session.rollback()
             return None
+
+        if request_id is not None:
+            linked = await session.execute(
+                update(AppRequestModel)
+                .where(AppRequestModel.id == request_id, AppRequestModel.post_id.is_(None))
+                .values(post_id=post.id)
+                .execution_options(synchronize_session=False)
+            )
+            if not linked.rowcount:
+                await session.rollback()
+                raise RuntimeError(f"Отправка {request_id} уже обработана другим запросом")
 
         if delay is not None:
             post.job_id = f"{JOB_AUTO}:{post.id}"
@@ -243,8 +293,10 @@ class PublicationManagement:
         await session.commit()
 
     @with_session
-    async def fail(self, session: AsyncSession, post_id: int) -> bool:
+    async def fail(self, session: AsyncSession, post_id: int, reason: str = "") -> bool:
         """Опубликовать не получится: отменяет вакансию и возвращает публикацию."""
+        if reason:
+            await save_reason(session, post_id, reason)
         await session.execute(delete(PublicationQueueModel).where(PublicationQueueModel.post_id == post_id))
         await session.execute(
             update(PostModel).where(PostModel.id == post_id).values(status='canceled')
@@ -305,3 +357,62 @@ class PublicationManagement:
             session.add(PublicationQueueModel(post_id=post_id, publish_at=utc_now()))
         await session.commit()
         return len(lost)
+
+    @with_session
+    async def set_reason(self, session: AsyncSession, post_id: int, reason: str) -> None:
+        """Запоминает, почему вакансия не вышла"""
+        await save_reason(session, post_id, reason)
+        await session.commit()
+
+    @with_session
+    async def user_posts(self, session: AsyncSession, user_id: int, limit: int = 20, offset: int = 0,
+                         post_id: Optional[int] = None) -> list[UserPost]:
+        """Вакансии работодателя, новые сверху. С post_id — только эта, если она его."""
+        stmt = (
+            select(PostModel, PublicationQueueModel.publish_at, LimitLogsModel.status, RejectReasonModel.reason)
+            .outerjoin(PublicationQueueModel, PublicationQueueModel.post_id == PostModel.id)
+            .outerjoin(LimitLogsModel, LimitLogsModel.post_id == PostModel.id)
+            .outerjoin(RejectReasonModel, RejectReasonModel.post_id == PostModel.id)
+            .where(PostModel.user_id == user_id)
+            .order_by(PostModel.id.desc()).limit(limit).offset(offset)
+        )
+        if post_id is not None:
+            stmt = stmt.where(PostModel.id == post_id)
+        return [UserPost(id=post.id, post_text=post.post_text, created_at=post.created_at,
+                         message_id=post.message_id,
+                         state=user_post_state(post, publish_at is not None, charge_status),
+                         publish_at=publish_at, reason=reason)
+                for post, publish_at, charge_status, reason in (await session.execute(stmt)).all()]
+
+    @with_session
+    async def begin_request(self, session: AsyncSession, user_id: int, key: str,
+                            stale_after: timedelta = timedelta(minutes=4)) -> tuple[Optional[int], Optional[int]]:
+        """
+        Начинает отправку из мини-приложения.
+
+        :return: (request_id, None) — можно обрабатывать;
+                 (None, post_id) — эта отправка уже создала вакансию;
+                 (None, None) — отправка ещё обрабатывается
+        """
+        # обработка оборвалась (перезапуск сервера): освобождаем ключ
+        await session.execute(delete(AppRequestModel).where(
+            AppRequestModel.user_id == user_id, AppRequestModel.key == key,
+            AppRequestModel.post_id.is_(None), AppRequestModel.started_at < utc_now() - stale_after))
+        try:
+            result = await session.execute(insert(AppRequestModel).values(
+                user_id=user_id, key=key, started_at=utc_now()))
+        except IntegrityError:
+            await session.rollback()
+            post_id = (await session.execute(select(AppRequestModel.post_id).where(
+                AppRequestModel.user_id == user_id, AppRequestModel.key == key))).scalar_one_or_none()
+            return None, post_id
+        request_id = result.inserted_primary_key[0]
+        await session.commit()
+        return request_id, None
+
+    @with_session
+    async def drop_request(self, session: AsyncSession, request_id: int) -> None:
+        """Отправка закончилась без вакансии: тот же ключ можно использовать снова"""
+        await session.execute(delete(AppRequestModel).where(
+            AppRequestModel.id == request_id, AppRequestModel.post_id.is_(None)))
+        await session.commit()

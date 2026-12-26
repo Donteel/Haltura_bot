@@ -4,7 +4,7 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, AsyncAttrs, async_sessionmaker
 from sqlalchemy.orm import Mapped, mapped_column, DeclarativeBase, relationship
-from sqlalchemy import ForeignKey, func, BigInteger
+from sqlalchemy import BigInteger, ForeignKey, UniqueConstraint
 
 # timeout: бот, админ-бот и веб-сервер пишут в одну базу, поэтому ждём чужую запись,
 # а не падаем с «database is locked»
@@ -115,6 +115,29 @@ class PublicationQueueModel(AbstractModel):
     publish_at: Mapped[datetime.datetime] = mapped_column(nullable=False)  # UTC
     state: Mapped[str] = mapped_column(nullable=False, default='waiting')  # waiting / publishing
     attempts: Mapped[int] = mapped_column(nullable=False, default=0)
+
+
+class RejectReasonModel(AbstractModel):
+    """Почему вакансия не вышла: показывается работодателю в мини-приложении"""
+    __tablename__ = 'reject_reasons'
+
+    post_id: Mapped[int] = mapped_column(ForeignKey(PostModel.id, ondelete='CASCADE'),
+                                         unique=True, nullable=False)
+    reason: Mapped[str] = mapped_column(nullable=False)
+
+
+class AppRequestModel(AbstractModel):
+    """
+    Отправки вакансий из мини-приложения. Ключ создаёт приложение, и повтор запроса
+    с тем же ключом (обрыв связи, двойное нажатие) не создаёт вторую вакансию.
+    """
+    __tablename__ = 'app_requests'
+    __table_args__ = (UniqueConstraint('user_id', 'key'),)
+
+    user_id = mapped_column(BigInteger, ForeignKey(UserModel.id, ondelete='CASCADE'), nullable=False)
+    key: Mapped[str] = mapped_column(nullable=False)
+    started_at: Mapped[datetime.datetime] = mapped_column(nullable=False)  # UTC
+    post_id: Mapped[Optional[int]] = mapped_column(nullable=True)
 
 
 class LimitLogsModel(AbstractModel):

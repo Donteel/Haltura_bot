@@ -9,6 +9,7 @@ from handlers import user_handlers, new_post_handlers
 
 from utils.schedule_tasks import scheduler
 from utils.bot_instance import dp, bot
+from utils.miniapp_button import setup_miniapp_button
 from utils.other import restore_publications
 
 import asyncio
@@ -42,6 +43,8 @@ async def main():
             BotCommand(command="rules", description="Правила публикации вакансий"),
             BotCommand(command="help", description="Помощь и связь с администраторами"),
         ])
+
+        await setup_miniapp_button(bot)
 
         await dp.start_polling(bot, dispatcher=dp, polling_timeout=60)
 

@@ -100,6 +100,7 @@ async def cancel_post(message:Message, state: FSMContext):
     data = await state.get_data()
     post_data = await orm_posts.get_post(data['post_id'])
     reason_cancellation = message.text
+    await orm_publications.set_reason(post_data.id, reason_cancellation)
 
     await notify_user(post_data.user_id,
                       "<b>Ваша вакансия не прошла проверку.</b>\n"
