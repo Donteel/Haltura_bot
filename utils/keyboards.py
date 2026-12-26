@@ -104,8 +104,11 @@ def btn_link(button_text: str, rules_link: str):
         ]
     )
 
+SUBSCRIBE_LINK = 'https://t.me/+gtQppDLgOT0xYWMy'
+
+
 def btn_subscribe():
-    btn_1= InlineKeyboardButton(text='Подписаться 👀',url='https://t.me/+gtQppDLgOT0xYWMy')
+    btn_1= InlineKeyboardButton(text='Подписаться 👀',url=SUBSCRIBE_LINK)
     btn_2= InlineKeyboardButton(text='Проверить 👮🏻‍♂️', callback_data='subscribe')
 
     return create_inline_keyboard([[btn_1],[btn_2]])

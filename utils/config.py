@@ -25,6 +25,10 @@ gpt_key = os.getenv('AI_API_KEY')
 main_chat = os.getenv('CHANNEL_ID')
 application_group = os.getenv('APPLICATION_GROUP')
 
+# Мини-приложение: адрес страницы и кому она открыта (off / admins / all)
+MINIAPP_URL = os.getenv('MINIAPP_URL', '')
+MINIAPP_ACCESS = os.getenv('MINIAPP_ACCESS', 'off').strip().lower()
+
 action_orm = UserManagementBase()
 orm_posts = PostManagementBase()
 orm_messages = MessageManagementBase()

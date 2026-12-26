@@ -12,9 +12,12 @@ from utils.bot_instance import bot
 from database.crud.verified_management import VERIFIED_SERVICE_NAME
 from utils.config import orm_services, action_orm
 from utils.other import admin_broadcast
+from web_server.miniapp import router as miniapp_router
 from web_server.payments import Payment  # здесь же настраиваются SHOP_ID/SHOP_KEY
 
-app = FastAPI()
+# Весь сервер виден из интернета, описание API наружу не отдаём
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(miniapp_router)
 
 # Уведомления, данные которых перепроверяем через API ЮKassa: событие -> статус платежа
 CHECKED_EVENTS = {

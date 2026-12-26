@@ -222,6 +222,12 @@ class UserManagementBase:
         покупкой), а остаток старого ежедневного лимита обнуляется.
         Повторный вызов ничего не делает. Возвращает True, если выдача произошла.
         """
+        # чаще всего публикации уже выданы: не занимаем базу записью
+        granted = await session.execute(
+            select(StarterGrantModel.id).where(StarterGrantModel.user_id == user_id))
+        if granted.first() is not None:
+            return False
+
         # сначала отметка о выдаче: user_id в ней уникален, поэтому из двух
         # одновременных запросов публикации начислит только один
         try:

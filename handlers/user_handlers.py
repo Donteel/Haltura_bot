@@ -1,7 +1,6 @@
 import html
 import logging
 
-from datetime import timedelta
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import Message, CallbackQuery
 from aiogram import F
@@ -18,15 +17,16 @@ from middlewares.subscription_verification import SubscriptionVerificationMiddle
 
 from utils.keyboards import *
 from utils.bot_instance import bot
-from database.crud.publication_management import INSTANT_DELAY
 from database.crud.verified_management import VERIFIED_SKIP_AI_CHECK
-from utils.config import orm_posts, orm_verified, orm_publications
+from utils.config import orm_posts, orm_verified
 from utils.state_models import NewPost, DeactivatePostState
 from handlers.shop_handlers import show_shop
 from utils.config import action_orm, main_chat
-from utils.other import request_sender, post_moderation, publish_queued_post, check_member_status, \
-    manual_review_sender, PUBLISHED, RETRY_LATER
+from utils.other import check_member_status, RETRY_LATER
 from utils.submission import MAX_POST_LENGTH, single_submission, telegram_length
+from utils.vacancy_service import (ALREADY_CLOSED, CLOSE_FAILED, NO_BALANCE, QUEUED, attach_username, close_post,
+                                   hidden_username_reason, is_missing_contact, moderate, submit_approved,
+                                   submit_for_review)
 
 user_router = Router()
 
@@ -182,26 +182,14 @@ async def deactivate_post(message: Message,state:FSMContext):
         if post_data:= await orm_posts.check_post_by_msg_id(message_id=msg_id,
                                                 user_id=message.chat.id):
 
-            try:
-                # изменяем сообщение
-                await message.bot.edit_message_text(
-                    text=f"<s>{post_data.post_text}</s>\n\n ВАКАНСИЯ ЗАКРЫТА❌",
-                    chat_id=int(main_chat),
-                    message_id=int(post_data.message_id)
-                )
-
-                # меняем статус поста в базе данных
-                await orm_posts.post_deactivate(
-                    post_id=int(post_data.id)
-                )
-                await message.answer('Сообщение успешно деактивировано',
-                                     reply_markup=btn_home()
-                                     )
-                await state.clear()
-
-            except TelegramBadRequest:
-                await message.answer('Сообщение уже деактивировано ранее',reply_markup=btn_home())
-                await state.clear()
+            result = await close_post(post_data)
+            if result == CLOSE_FAILED:
+                await message.answer('Не удалось закрыть вакансию, попробуйте чуть позже.', reply_markup=btn_home())
+            elif result == ALREADY_CLOSED:
+                await message.answer('Сообщение уже деактивировано ранее', reply_markup=btn_home())
+            else:
+                await message.answer('Сообщение успешно деактивировано', reply_markup=btn_home())
+            await state.clear()
 
         else:
             await message.answer('Пост с таким номером не был найден',reply_markup=btn_cancel())
@@ -217,78 +205,26 @@ async def awaiting_post(message: Message):
                          )
 
 
-# Признаки того, что автопроверка отклонила вакансию из-за отсутствия контактов
-CONTACT_REASON_MARKERS = ("контакт", "связ")
-
-
-def is_missing_contact(reason: str) -> bool:
-    """Отклонена ли вакансия из-за отсутствия контактных данных"""
-    reason = reason.lower()
-    return any(marker in reason for marker in CONTACT_REASON_MARKERS)
-
-
-def attach_username(post_text: str, username: str) -> str:
-    """Добавляет @username пользователя в конец вакансии как контакт для связи"""
-    return f"{post_text}\n\n📱 <b>Связь в Telegram:</b> @{username}"
-
-
 NO_POSTS_TEXT = ("😊 <b>У вас закончились публикации!</b> \n"
                  "Купить публикации можно в магазине: кнопка «🛒 Магазин» или команда /shop.")
 
-PUBLICATION_DELAY = timedelta(minutes=5)
 
-
-# Вакансия прошла автопроверку: сохраняем и ставим в очередь на публикацию
+# Вакансия прошла автопроверку: ставим в очередь и сообщаем результат
 async def schedule_approved_post(message: Message, user_id: int, username: str, post_text: str) -> None:
 
-    # проверенный работодатель: публикуем сразу, без 5-минутной задержки
-    instant = await orm_verified.is_verified(user_id)
+    result, _ = await submit_approved(user_id, username, post_text)
 
-    # запись вакансии, списание публикации и постановка в очередь — одна операция
-    post_id = await orm_publications.submit(user_id=user_id,
-                                            username=username,
-                                            post_text=post_text,
-                                            delay=INSTANT_DELAY if instant else PUBLICATION_DELAY)
-    if post_id is None:
+    if result == NO_BALANCE:
         await message.answer(NO_POSTS_TEXT, reply_markup=btn_home())
-        return
-
-    logging.info(f"В базу данных был записан новый пост, вот его ID {post_id}")
-
-    if instant:
-        # publish_queued_post сам сообщает пользователю номер публикации или об отказе
-        result = await publish_queued_post(post_id)
-        if result == PUBLISHED:
-            await request_sender(admin_data=await action_orm.get_admins_id(),
-                                 post_id=post_id,
-                                 published=True)
-        elif result == RETRY_LATER:
-            await request_sender(admin_data=await action_orm.get_admins_id(), post_id=post_id)
-            await message.answer("Telegram сейчас отвечает с перебоями. "
-                                 "Вакансия выйдет, как только связь восстановится.",
-                                 reply_markup=btn_home())
-        return
-
-    # сначала администраторы: у них 5 минут на проверку
-    await request_sender(admin_data=await action_orm.get_admins_id(), post_id=post_id)
-
-    # уведомить пользователя
-    await message.answer("Всё в порядке!\n"
-                         "Вакансия будет опубликована через 5 минут. Спасибо, что остаётесь нами!",
-                         reply_markup=btn_home()
-                         )
-
-
-HIDDEN_USERNAME_REASON = "У отправителя скрыт username в Telegram"
-
-
-def hidden_username_reason(moderation_result: str) -> str:
-    """Причина для админов: скрытый username плюс вердикт автопроверки."""
-    if moderation_result.lower() == "pass":
-        verdict = "пройдена, замечаний нет"
-    else:
-        verdict = f"не пройдена: {moderation_result}"
-    return f"{HIDDEN_USERNAME_REASON}.\nАвтопроверка: {verdict}"
+    elif result == QUEUED:
+        await message.answer("Всё в порядке!\n"
+                             "Вакансия будет опубликована через 5 минут. Спасибо, что остаётесь нами!",
+                             reply_markup=btn_home()
+                             )
+    elif result == RETRY_LATER:
+        await message.answer("Telegram сейчас отвечает с перебоями. "
+                             "Вакансия выйдет, как только связь восстановится.",
+                             reply_markup=btn_home())
 
 
 # Вакансия не прошла автопроверку: отправляем админам на ручную проверку
@@ -296,22 +232,10 @@ async def send_to_manual_review(message: Message,
                                 user_id: int, username: str, post_text: str,
                                 reason: str, hidden_username: bool = False) -> None:
 
-    # Запись вакансии и списание публикации — одна операция.
-    # Если вакансию отклонят, публикация вернётся пользователю.
-    post_id = await orm_publications.submit(user_id=user_id,
-                                            username=username,
-                                            post_text=post_text,
-                                            delay=None)
-    if post_id is None:
+    result, _ = await submit_for_review(user_id, username, post_text, reason)
+    if result == NO_BALANCE:
         await message.answer(NO_POSTS_TEXT, reply_markup=btn_home())
         return
-
-    logging.info(f"Вакансия {post_id} отправлена на ручную проверку")
-
-    # отправляем вакансию администраторам на ручную проверку
-    await manual_review_sender(admin_data=await action_orm.get_admins_id(),
-                               post_id=post_id,
-                               reason=reason)
 
     # уведомить пользователя
     if hidden_username:
@@ -348,11 +272,6 @@ async def awaiting_post(message: Message,state:FSMContext):
     # Telegram принимает за разметку и отклоняет всю вакансию
     await submit_from_chat(message, state, html.escape(message.text, quote=False),
                            NewPost.awaiting_finished_post)
-
-
-async def moderate(post_text: str) -> str:
-    """Вердикт автопроверки: "pass" или причина отказа. ИИ получает текст без экранирования."""
-    return str(await post_moderation(html.unescape(post_text))).strip()
 
 
 async def submit_from_chat(message: Message, state: FSMContext, post_text: str | None, expected_state) -> None:

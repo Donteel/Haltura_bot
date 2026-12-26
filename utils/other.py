@@ -372,7 +372,7 @@ async def publish_queued_post(post_id: int) -> str:
         await orm_publications.postpone(post_id, delay)
         return RETRY_LATER
 
-    returned = await orm_publications.fail(post_id)
+    returned = await orm_publications.fail(post_id, "Не удалось опубликовать в канале")
     post = await orm_posts.get_post(post_id)
     await notify_user(post.user_id,
                       "<b>Не удалось опубликовать вашу вакансию.</b>\n"
