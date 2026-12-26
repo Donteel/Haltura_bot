@@ -1,3 +1,5 @@
+import asyncio
+import json
 import logging
 
 from fastapi import FastAPI, Request
@@ -8,6 +10,7 @@ from database.crud.verified_management import VERIFIED_SERVICE_NAME
 from utils.config import orm_services, action_orm, orm_verified
 from utils.currency_dict import CUR_ID_MAP
 from utils.other import admin_broadcast
+from web_server.payments import Payment  # Configuration (SHOP_ID/SHOP_KEY) is set there
 
 app = FastAPI()
 
@@ -25,6 +28,29 @@ async def payment_complete(request: Request):
         if not obj:
             # если объект платежа отсутствует, безопасно выйти
             return {"error": "no object in payload"}
+
+        # Не доверяем телу запроса: перепроверяем платёж через API ЮKassa.
+        # Поддельный запрос с выдуманным id не пройдёт, а данные берём из ответа API.
+        if event in ("payment.succeeded", "payment.canceled"):
+            claimed_id = obj.get("id")
+            if not claimed_id:
+                return {"error": "no payment id"}
+            try:
+                verified = await asyncio.to_thread(Payment.find_one, str(claimed_id))
+            except Exception:
+                logging.warning(f"Webhook: платёж {claimed_id} не найден в ЮKassa, запрос отклонён")
+                return {"error": "payment not found"}
+
+            expected_status = event.split(".", 1)[1]
+            if verified.status != expected_status:
+                logging.warning(f"Webhook: статус {claimed_id} в ЮKassa {verified.status}, а в запросе {event}; отклонено")
+                return {"error": "status mismatch"}
+
+            obj = json.loads(verified.json())
+
+            if event == "payment.succeeded" and await orm_services.order_exists(obj.get("id")):
+                logging.info(f"Webhook: платёж {obj.get('id')} уже засчитан, повтор пропущен")
+                return {"status": "ok"}
 
         metadata = obj.get("metadata", {})
         user_id = metadata.get("user_id")
