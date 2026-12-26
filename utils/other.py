@@ -11,7 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from utils.keyboards import btn_plug, btn_home, btn_moderation, btn_approval
-from openai import OpenAI
+from openai import AsyncOpenAI
 
 
 # Пометка, которая добавляется к вакансиям проверенных работодателей
@@ -380,9 +380,9 @@ async def check_member_status(bot_obj: Bot,user_id: int, group_id: int) -> bool:
 # AI модерация вакансий
 async def post_moderation(post_text):
 
-    gpt_client = OpenAI(api_key=gpt_key)
+    gpt_client = AsyncOpenAI(api_key=gpt_key, timeout=90, max_retries=1)
     try:
-        completion = gpt_client.chat.completions.create(
+        completion = await gpt_client.chat.completions.create(
             model="gpt-5.1-2025-11-13",
             messages=[
                 {"role":"system",
