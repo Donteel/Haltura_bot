@@ -1,10 +1,20 @@
 from apscheduler.triggers.cron import CronTrigger
-# from apscheduler.triggers.interval import IntervalTrigger
-from utils.other import channel_message
+from apscheduler.triggers.interval import IntervalTrigger
+from utils.other import channel_message, publish_due_posts
 from utils.config import scheduler
 import zoneinfo
 
 time_zone = zoneinfo.ZoneInfo('Europe/Moscow')
+
+# Публикация вакансий, время которых подошло
+scheduler.add_job(
+    publish_due_posts,
+    IntervalTrigger(seconds=10),
+    id='publish_due_posts',
+    max_instances=1,
+    coalesce=True,
+    misfire_grace_time=None
+)
 
 # Публикация рекламы бота
 scheduler.add_job(

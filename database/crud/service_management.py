@@ -1,10 +1,12 @@
 import logging
+from datetime import datetime
+from typing import Optional
 
+from sqlalchemy import DateTime, String, insert, literal, select
 from sqlalchemy.ext.asyncio.session import AsyncSession
-from sqlalchemy.future import select
-from sqlalchemy.testing.pickleable import Order
 
-from database.base_model import ServiceModel, OrdersModel
+from database.base_model import ServiceModel, OrdersModel, VerifiedEmployerModel
+from database.crud.publication_management import add_extra
 from database.objects.service_object import ServiceObject
 from database.session_config import AsyncSessionLocal, with_session
 
@@ -60,32 +62,36 @@ class ServiceManagement:
         return service if service else None
 
     @with_session
-    async def order_exists(self, session: AsyncSession, uuid) -> bool:
-        stmt = await session.execute(
-            select(OrdersModel.id).where(OrdersModel.order_uuid == uuid).limit(1)
-        )
-        return stmt.first() is not None
+    async def record_payment(self, session: AsyncSession, payment_id: str, user_id: int, service_id: int,
+                             amount: float, created_at: Optional[datetime], quantity: int = 0) -> bool:
+        """
+        Записывает успешный платёж и начисляет купленное одной транзакцией.
 
-    @with_session
-    async def create_new_order(self,
-                               session: AsyncSession,
-                               user_id,
-                               uuid,
-                               pay_method,
-                               order_amount,
-                               created_at,
-                               status):
+        :param quantity: сколько публикаций начислить; 0 — куплена пометка «Проверенный работодатель»
+        :return: False, если этот платёж уже засчитан (ЮKassa прислала уведомление повторно)
+        """
+        # «Вставить, если такого платежа ещё нет» — одна команда, поэтому два одновременных
+        # уведомления не засчитаются дважды
+        already_recorded = select(OrdersModel.id).where(OrdersModel.order_uuid == payment_id).exists()
+        new_order = select(
+            literal(user_id), literal(payment_id, String), literal(service_id),
+            literal("payment.succeeded"), literal(amount), literal(created_at or datetime.now(), DateTime)
+        ).where(~already_recorded)
 
-        order = OrdersModel(user_id=user_id,
-                            order_uuid=uuid,
-                            payment_method=pay_method,
-                            order_amount=order_amount,
-                            created_at=created_at,
-                            status=status)
-        try:
-            session.add(order)
-            await session.commit()
-        except Exception as e:
+        result = await session.execute(insert(OrdersModel).from_select(
+            ["user_id", "order_uuid", "payment_method", "status", "order_amount", "created_at"],
+            new_order, include_defaults=False))
+        if not result.rowcount:
             await session.rollback()
-            logging.error('error creating order', exc_info=e)
-            raise e
+            return False
+
+        if quantity:
+            await add_extra(session, user_id, quantity)
+        else:
+            already_verified = select(VerifiedEmployerModel.id).where(VerifiedEmployerModel.user_id == user_id)
+            if (await session.execute(already_verified)).first() is None:
+                # granted_by=None значит «пометка куплена»
+                session.add(VerifiedEmployerModel(user_id=user_id, granted_by=None))
+
+        await session.commit()
+        return True

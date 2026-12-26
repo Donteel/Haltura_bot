@@ -6,7 +6,10 @@ from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, AsyncAttrs
 from sqlalchemy.orm import Mapped, mapped_column, DeclarativeBase, relationship
 from sqlalchemy import ForeignKey, func, BigInteger
 
-engine = create_async_engine('sqlite+aiosqlite:///haltura_base.db',echo=False) # noqa
+# timeout: бот, админ-бот и веб-сервер пишут в одну базу, поэтому ждём чужую запись,
+# а не падаем с «database is locked»
+engine = create_async_engine('sqlite+aiosqlite:///haltura_base.db', echo=False, # noqa
+                             connect_args={"timeout": 30})
 # Настройка движка и фабрики сессий
 AsyncSessionLocal = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
 
@@ -97,6 +100,21 @@ class PostModel(AbstractModel):
     message_id:Mapped[int] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(nullable=False,default='pending')
     job_id: Mapped[Optional[str]] = mapped_column(nullable=True)
+
+
+class PublicationQueueModel(AbstractModel):
+    """
+    Очередь вакансий на публикацию. Хранится в базе, поэтому переживает перезапуск бота,
+    и поставить в неё вакансию может любой процесс, а публикует только основной бот.
+    Отдельная таблица, чтобы create_all создал её без миграций.
+    """
+    __tablename__ = 'publication_queue'
+
+    post_id: Mapped[int] = mapped_column(ForeignKey(PostModel.id, ondelete='CASCADE'),
+                                         unique=True, nullable=False)
+    publish_at: Mapped[datetime.datetime] = mapped_column(nullable=False)  # UTC
+    state: Mapped[str] = mapped_column(nullable=False, default='waiting')  # waiting / publishing
+    attempts: Mapped[int] = mapped_column(nullable=False, default=0)
 
 
 class LimitLogsModel(AbstractModel):

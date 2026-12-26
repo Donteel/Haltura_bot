@@ -1,12 +1,15 @@
+import asyncio
 import html
 import logging
-from aiogram.exceptions import TelegramBadRequest
+from datetime import timedelta
+from aiogram.exceptions import (TelegramAPIError, TelegramBadRequest, TelegramNetworkError,
+                                TelegramRetryAfter, TelegramServerError)
 from aiogram import Bot
 from utils.bot_instance import bot
 from aiogram.fsm.state import State
-from apscheduler.jobstores.base import JobLookupError
 from database.objects.message_object import MessageObject
-from utils.config import r, action_orm, gpt_key,scheduler, orm_posts, orm_messages, storage, main_chat, orm_verified
+from utils.config import r, action_orm, gpt_key, orm_posts, orm_messages, storage, main_chat, \
+    orm_verified, orm_publications
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -200,17 +203,21 @@ async def request_sender(admin_data:list[int],post_id: int, published: bool = Fa
     for admin in admin_data:
 
         # отправка сообщения админам
-        message_obj = await bot.send_message(
-            chat_id=admin,
-            text=f"{header}"
-                 "<u>Текст вакансии:</u>\n"
-                 f"{post.post_text}\n\n"
-                 f"{verified_line}"
-                 f"<u>Отправитель - {sender_label(post.username, post.user_id)}</u>\n"
-                 f"ID отправителя: <code>{post.user_id}</code>",
-            reply_markup= btn_moderation(post.id)
-        )
-
+        # (если один админ недоступен, остальные всё равно получат вакансию)
+        try:
+            message_obj = await bot.send_message(
+                chat_id=admin,
+                text=f"{header}"
+                     "<u>Текст вакансии:</u>\n"
+                     f"{post.post_text}\n\n"
+                     f"{verified_line}"
+                     f"<u>Отправитель - {sender_label(post.username, post.user_id)}</u>\n"
+                     f"ID отправителя: <code>{post.user_id}</code>",
+                reply_markup= btn_moderation(post.id)
+            )
+        except Exception as e:
+            logging.error(f"Не удалось отправить вакансию {post_id} админу {admin}: {e}")
+            continue
 
         # сохранить данные отправленных заявок для возможного изменения
 
@@ -245,7 +252,7 @@ async def manual_review_sender(admin_data: list[int], post_id: int, reason: str)
             message_obj = await bot.send_message(
                 chat_id=admin,
                 text="<b>[Вакансия требует ручной проверки!]</b>\n\n"
-                     f"<b>Почему на ручной проверке:</b>\n{html.escape(reason)}\n\n"
+                     f"<b>Почему на ручной проверке:</b>\n{html.escape(reason[:200])}\n\n"
                      "<u>Текст вакансии:</u>\n"
                      f"{post.post_text}\n\n"
                      f"<u>Отправитель - {sender_label(post.username, post.user_id)}</u>\n"
@@ -275,53 +282,128 @@ async def admin_broadcast(admin_data:list[int],text:str,keyboard=btn_home) -> No
     admin_count = 0
 
     for admin_id in admin_data:
-        await bot.send_message(chat_id=admin_id,text=text,reply_markup=keyboard() if keyboard else None)
+        try:
+            await bot.send_message(chat_id=admin_id,text=text,reply_markup=keyboard() if keyboard else None)
+        except Exception as e:
+            logging.error(f"Не удалось отправить сообщение админу {admin_id}: {e}")
+            continue
         admin_count +=1
     logging.info("Сообщение с текстом:\n"
                  f"{text} отправлено {admin_count} админам")
 
 
-# Публикует пост в группу
-async def post_publication(chat_id:int,post_id) -> None:
-    """
-    Публикует пост в группу
-    :param chat_id: id группы
-    :param post_id: id записи о вакансии
-    :return: None
-    """
-    post_data = await orm_posts.get_post(post_id)
-    user_data = await action_orm.get_user(int(post_data.user_id))
-    verified_line = await verified_line_for(post_data.user_id)
+# Сколько раз пробуем опубликовать вакансию при временных сбоях Telegram
+MAX_PUBLISH_ATTEMPTS = 10
+
+# Чем закончилась попытка публикации
+PUBLISHED = "published"    # вышла в канале
+RETRY_LATER = "retry"      # временный сбой, вакансия осталась в очереди
+FAILED = "failed"          # опубликовать нельзя, публикация возвращена
+SKIPPED = "skipped"        # вакансию уже взяли, опубликовали или отменили
+
+
+async def notify_user(user_id: int, text: str) -> None:
+    """Сообщение пользователю. Он мог заблокировать бота, это не должно ничего ломать."""
     try:
-        # отправляем вакансию в канал
-        message_obj = await bot.send_message(
-            text=f"{post_data.post_text}\n\n"
-                 f"{verified_line}"
-                 f"📆 В системе с: {user_data.created_at.strftime("%d.%m.%Y")}",
-            chat_id=int(chat_id)
-        )
-
+        await bot.send_message(chat_id=int(user_id), text=text, reply_markup=btn_home())
     except Exception as e:
-        logging.info(f"Ошибка публикации в  группу\n"
-                     f"{e}")
-        return None
+        logging.error(f"Не удалось отправить сообщение пользователю {user_id}: {e}")
+
+
+async def send_post_to_channel(post) -> int:
+    """Отправляет вакансию в канал и возвращает номер сообщения."""
+    user_data = await action_orm.get_user(int(post.user_id))
+    since = f"📆 В системе с: {user_data.created_at.strftime('%d.%m.%Y')}" if user_data else ""
+    message_obj = await bot.send_message(
+        chat_id=int(main_chat),
+        text=f"{post.post_text}\n\n{await verified_line_for(post.user_id)}{since}"
+    )
+    return message_obj.message_id
+
+
+async def remember_published(post_id: int, message_id: int) -> None:
+    """Записывает номер публикации. Вакансия уже в канале, поэтому сбой базы — не повод слать её снова."""
+    for attempt in range(5):
+        try:
+            await orm_publications.mark_published(post_id, message_id)
+            return
+        except Exception as e:
+            logging.error(f"Вакансия {post_id} вышла ({message_id}), но не записана в базу: {e}")
+            await asyncio.sleep(attempt)
+    await admin_broadcast(await action_orm.get_admins_id(),
+                          f"Вакансия {post_id} вышла в канале (сообщение {message_id}), "
+                          "но записать это в базу не удалось.",
+                          keyboard=None)
+
+
+async def publish_queued_post(post_id: int) -> str:
+    """
+    Публикует вакансию из очереди и сообщает работодателю результат.
+    Вызывать можно сколько угодно раз: в канал вакансия выйдет только один раз.
+    """
+    item = await orm_publications.claim(post_id)
+    if item is None:
+        return SKIPPED
+
+    delay = None
+    try:
+        post = await orm_posts.get_post(post_id)
+        message_id = await send_post_to_channel(post)
+    except TelegramRetryAfter as e:
+        error, delay = e, timedelta(seconds=e.retry_after + 1)
+    except (TelegramNetworkError, TelegramServerError) as e:
+        error, delay = e, timedelta(minutes=1)
+    except TelegramAPIError as e:
+        error = e
+    except Exception as e:
+        # сбой не на стороне Telegram, например база занята
+        error, delay = e, timedelta(minutes=1)
     else:
+        await remember_published(post_id, message_id)
+        await notify_user(post.user_id,
+                          '<b>Пост успешно выложен в группу.</b>\n'
+                          f'Номер публикации - <code><i>{message_id}</i></code> он пригодится для закрытия вакансии.\n\n'
+                          '<b>Благодарим за использование нашего сервиса!</b>')
+        return PUBLISHED
 
-        # создаем запись в базу данных
-        await orm_posts.addMessageId_to_post(post_id=post_data.id,
-                                              message_id=message_obj.message_id
-                                              )
+    logging.error(f"Вакансия {post_id} не опубликована, попытка {item.attempts}: {error}")
+
+    if delay is not None and item.attempts < MAX_PUBLISH_ATTEMPTS:
+        await orm_publications.postpone(post_id, delay)
+        return RETRY_LATER
+
+    returned = await orm_publications.fail(post_id)
+    post = await orm_posts.get_post(post_id)
+    await notify_user(post.user_id,
+                      "<b>Не удалось опубликовать вашу вакансию.</b>\n"
+                      + ("Публикация возвращена на ваш баланс. " if returned else "")
+                      + "Попробуйте отправить вакансию ещё раз или напишите администратору: /help")
+    await admin_broadcast(await action_orm.get_admins_id(),
+                          f"Вакансия {post_id} не вышла в канале.\n"
+                          f"Ошибка: {html.escape(str(error))[:500]}",
+                          keyboard=None)
+    return FAILED
 
 
-        await bot.send_message(
-            text='<b>Пост успешно выложен в группу.</b>\n'
-                 f'Номер публикации - <code><i>{message_obj.message_id}</i></code> он пригодится для закрытия вакансии.\n\n'
-                 f'<b>Благодарим за использование нашего сервиса!</b>',
-            chat_id=int(post_data.user_id),
-            reply_markup=btn_home()
-        )
+async def publish_due_posts() -> None:
+    """Публикует все вакансии, время которых подошло. Запускается планировщиком."""
+    for post_id in await orm_publications.due_posts():
+        try:
+            await publish_queued_post(post_id)
+        except Exception as e:
+            logging.exception(f"Сбой при публикации вакансии {post_id}: {e}")
 
-        return message_obj.message_id
+
+async def restore_publications() -> None:
+    """При запуске бота: разобраться с вакансиями, которые не успели выйти до остановки."""
+    interrupted = await orm_publications.take_interrupted()
+    for post_id in interrupted:
+        await manual_review_sender(
+            admin_data=await action_orm.get_admins_id(),
+            post_id=post_id,
+            reason="Бот остановился во время публикации. Проверьте, нет ли этой вакансии в канале")
+    adopted = await orm_publications.adopt_old_posts()
+    logging.info(f"После запуска: возвращено в очередь {adopted}, на ручную проверку {len(interrupted)}")
 
 
 # Функция изменяет сообщение у администраторов
@@ -340,7 +422,8 @@ async def change_admin_message(admins_data:list,post_id: int,verdict: str) -> No
                 "adminDelete":"Удалено",
                 "postCancel":"Отменено",
                 "cancelAndBlock":"Отменён и Блокирован",
-                "delAndBlock": "Удален и Блокирован"
+                "delAndBlock": "Удален и Блокирован",
+                "publishFailed": "Не удалось опубликовать"
                 }
 
     for admin in admins_data:
@@ -359,7 +442,7 @@ async def change_admin_message(admins_data:list,post_id: int,verdict: str) -> No
                 message_id=ms_obj.message_id,
                 reply_markup=btn_plug(f"{verdict_text}!")
             )
-        except TelegramBadRequest as e:
+        except TelegramAPIError as e:
             logging.error(f"Не удалось изменить сообщение админа {admin} по вакансии {post_id}\n{e}")
 
 
@@ -399,24 +482,9 @@ async def post_moderation(post_text):
     except Exception as e:
         await admin_broadcast(await action_orm.get_admins_id(),
                               "Бот получил ошибку из за которой не смог проверить вакансию.\n"
-                                    f"Текст ошибки:\n {e}"
+                                    f"Текст ошибки:\n {html.escape(str(e))[:1000]}"
                               )
         return "Произошла ошибка обработки. код model-error"
-
-# функция отмены задачи
-def schedule_cancel(schedule_id):
-    try:
-        scheduler.remove_job(schedule_id)
-    except JobLookupError as e:
-        logging.error(f"Произошла ошибка остановки задачи № {schedule_id}\n"
-                      f"{e}")
-        return False
-    except Exception as e:
-
-        logging.error("Произошла непредвиденная ошибка удаления задачи\n"
-                      f"{e}")
-        return False
-    return True
 
 # проверка лимитов
 def check_limit_publication(post_count: int,limit=2):

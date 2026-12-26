@@ -80,6 +80,8 @@ async def finalization_of_limits(callback: CallbackQuery, state: FSMContext):
                 int(user_id)
             )
         )
+        await callback.answer()
+        return
 
     try:
         await action_orm.change_extra_limit(user_id=int(user_id),

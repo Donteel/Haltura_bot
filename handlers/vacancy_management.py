@@ -1,3 +1,4 @@
+import html
 import logging
 
 from aiogram import Router, F
@@ -9,9 +10,8 @@ from middlewares.blacklist_middlewares import CheckBlackListMiddleWare
 from middlewares.subscription_verification import SubscriptionVerificationMiddleware
 
 from utils.bot_instance import bot
-from utils.config import orm_posts, main_chat, action_orm
-from utils.keyboards import btn_home
-from utils.other import post_publication, change_admin_message, schedule_cancel
+from utils.config import orm_posts, main_chat, action_orm, orm_publications
+from utils.other import change_admin_message, notify_user, publish_queued_post, FAILED, RETRY_LATER
 from utils.state_models import AdminState
 
 # noinspection DuplicatedCode
@@ -32,34 +32,25 @@ async def action_block(callback: CallbackQuery):
     await callback.answer('Этой вакансией занимается другой администратор,подождите обновлений.')
 
 
-# Помечает вакансию с ручной проверки как обработанную.
-# Возвращает пост, если его ещё никто не обработал, иначе None (защита от двойного нажатия).
-async def take_review(post_id: int, new_status: str):
-    post = await orm_posts.get_post(post_id)
-    if post is None or post.status != 'pending' or post.message_id or post.job_id:
-        return None
-    await orm_posts.change_post_status(post_id, new_status)
-    return post
-
-
 # Обработка принятия заявки
 @vacancy_router.callback_query(F.data.startswith('adminConfirm_'))
 async def confirm_post(callback: CallbackQuery, state: FSMContext):
 
     callback_data,post_id = callback.data.split('_')
 
-    post_data = await take_review(int(post_id), 'published')
-    if post_data is None:
+    # публикация уже списана при отправке на ручную проверку
+    if not await orm_publications.approve(int(post_id)):
         await callback.answer('Эта вакансия уже обработана.', show_alert=True)
         return
 
-    # публикация уже списана при отправке на ручную проверку
-    message_id = await post_publication(post_id=int(post_id),chat_id=main_chat)
-
-    if message_id is None:
-        # публикация не удалась, возвращаем вакансию в очередь
-        await orm_posts.change_post_status(int(post_id), 'pending')
-        await callback.answer('Не удалось опубликовать вакансию, попробуйте ещё раз.', show_alert=True)
+    result = await publish_queued_post(int(post_id))
+    if result == FAILED:
+        # пользователь уже получил сообщение и возврат, админы — текст ошибки
+        await callback.answer('Вакансию не удалось опубликовать, публикация возвращена пользователю.',
+                              show_alert=True)
+        await change_admin_message(admins_data=await action_orm.get_admins_id(),
+                                   post_id=int(post_id),
+                                   verdict='publishFailed')
         return
 
     admins_data = await action_orm.get_admins_id()
@@ -70,7 +61,8 @@ async def confirm_post(callback: CallbackQuery, state: FSMContext):
                                )
 
     await state.clear()
-    await callback.answer('Вакансия опубликована!')
+    await callback.answer('Telegram отвечает с перебоями, вакансия выйдет чуть позже.'
+                          if result == RETRY_LATER else 'Вакансия опубликована!')
 
 
 # удаление предложенной вакансии
@@ -79,7 +71,8 @@ async def delete_post(callback: CallbackQuery,state: FSMContext, answer_text: st
 
     callback_text,post_id = callback.data.split('_')
 
-    if await take_review(int(post_id), 'canceled') is None:
+    # публикация возвращается сразу, даже если админ не напишет причину
+    if not await orm_publications.reject(int(post_id)):
         await callback.answer('Эта вакансия уже обработана.', show_alert=True)
         return
 
@@ -108,24 +101,11 @@ async def cancel_post(message:Message, state: FSMContext):
     post_data = await orm_posts.get_post(data['post_id'])
     reason_cancellation = message.text
 
-    await bot.send_message(chat_id=post_data.user_id,
-                           text="<b>Ваша вакансия не прошла проверку.</b>\n"
-                                "Причина:\n"
-                                f"{reason_cancellation}\n\n"
-                                "Публикация возвращена на ваш баланс.",
-                           reply_markup=btn_home())
-
-    # возвращаем пользователю публикацию, списанную при отправке на проверку
-    try:
-        await action_orm.change_user_limit(
-            user_id=post_data.user_id,
-            post_id=post_data.id,
-            action="plus"
-        )
-    except Exception as e:
-        logging.error(f"Не удалось вернуть публикацию за вакансию {post_data.id}\n{e}")
-
-    await orm_posts.change_post_status(post_data.id, 'canceled')
+    await notify_user(post_data.user_id,
+                      "<b>Ваша вакансия не прошла проверку.</b>\n"
+                      "Причина:\n"
+                      f"{html.escape(reason_cancellation)}\n\n"
+                      "Публикация возвращена на ваш баланс.")
 
     await state.clear()
 
@@ -135,35 +115,22 @@ async def cancel_post(message:Message, state: FSMContext):
 @vacancy_router.callback_query(F.data.startswith('postingCancel'))
 async def cancel_posting(callback: CallbackQuery,state: FSMContext):
     callback_text,post_id = callback.data.split('_')
-    post = await orm_posts.get_post(int(post_id))
 
-    try:
-        if schedule_cancel(post.job_id):
-            admins_data = await action_orm.get_admins_id()
-            await change_admin_message(admins_data=admins_data,
-                                       post_id=int(post_id),
-                                       verdict='postCancel'
-                                       )
-            await bot.send_message(text='<b>Ваша публикация отменена администратором!</b>\n'
-                                        'Вы можете снова воспользоваться лимитом.'
-                                        'подробнее - /help',
-                                   chat_id=post.user_id
-                                   )
-            await orm_posts.post_deactivate(int(post_id))
-
-            # добавляем лимит обратно
-            await action_orm.change_user_limit(user_id=post.user_id,
-                                               post_id=post.id,
-                                               action="plus"
-                                            )
-
-            await state.clear()
-            await callback.answer("Вакансия успешно отменена!")
-        else:
-            await callback.answer('Публикация уже опубликована или отменена ранее.')
-
-    except AttributeError:
+    # снимает вакансию с очереди и возвращает публикацию одной операцией
+    if not await orm_publications.cancel(int(post_id)):
         await callback.answer('Публикация уже опубликована или отменена ранее.')
+        return
+
+    post = await orm_posts.get_post(int(post_id))
+    await change_admin_message(admins_data=await action_orm.get_admins_id(),
+                               post_id=int(post_id),
+                               verdict='postCancel')
+    await notify_user(post.user_id,
+                      '<b>Ваша публикация отменена администратором!</b>\n'
+                      'Вы можете снова воспользоваться лимитом. '
+                      'Подробнее - /help')
+    await state.clear()
+    await callback.answer("Вакансия успешно отменена!")
 
 
 @vacancy_router.callback_query(F.data.startswith('cancelAndBlock'))
@@ -180,33 +147,28 @@ async def cancel_posting_and_block(callback: CallbackQuery,state: FSMContext):
 
     logging.info('Пользователь добавлен в чс')
 
-    await bot.send_message(text='<b>Вы добавлены в черный список!</b>\n'
-                                'Спасибо что были с нами!',
-                           chat_id=post.user_id,
-                           reply_markup=ReplyKeyboardRemove()
-                           )
-
-
-    # пробуем удалить задачу если она существует
-
-    if schedule_cancel(post.job_id):
-        logging.info("Задача на публикацию вакансии отменена")
-
+    # снимаем с очереди до уведомлений, чтобы вакансия не успела выйти
+    if await orm_publications.cancel(int(post_id), give_back=False):
+        logging.info("Вакансия снята с очереди")
     else:
-
-        logging.info("Задача на публикацию отсутствует")
-
-
         # пробуем удалить пост с канала
+        post = await orm_posts.get_post(int(post_id))
         try:
             await bot.delete_message(chat_id=main_chat,message_id=int(post.message_id))
-
-            logging.info("пост пользователя удален с канала")
-
+            await orm_posts.post_deactivate(int(post_id))
             await callback.message.answer('Вакансия пользователя удалена с канала')
-
         except Exception as e:
-            logging.info("пост пользователя не удален с канала", exc_info=e)
+            logging.error(f"Вакансия {post_id} не удалена с канала: {e}")
+            await callback.message.answer('Пользователь заблокирован, но удалить вакансию из канала '
+                                          'не удалось. Проверьте канал вручную.')
+
+    try:
+        await bot.send_message(text='<b>Вы добавлены в черный список!</b>\n'
+                                    'Спасибо что были с нами!',
+                               chat_id=post.user_id,
+                               reply_markup=ReplyKeyboardRemove())
+    except Exception as e:
+        logging.error(f"Не удалось уведомить {post.user_id} о блокировке: {e}")
 
     await change_admin_message(admins_data=admins_data,
                                post_id=int(post_id),
