@@ -17,7 +17,7 @@ from typing import Annotated, Optional
 from aiogram.exceptions import TelegramAPIError
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from fastapi import APIRouter, Depends, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, StringConstraints, model_validator
 
 from database.crud.publication_management import UserPost, utc_now
@@ -32,6 +32,7 @@ from utils.submission import MAX_POST_LENGTH, telegram_length
 from utils.vacancy_service import (CLOSE_FAILED, NO_BALANCE, build_post_text, close_post, hidden_username_reason,
                                    is_missing_contact, moderate, plain_text, post_title, submit_approved,
                                    submit_for_review)
+from web_server.telegram_script import get_telegram_script
 
 STATIC_DIR = Path(__file__).parent / "miniapp"
 MOSCOW = zoneinfo.ZoneInfo("Europe/Moscow")
@@ -48,7 +49,7 @@ SECURITY_HEADERS = {
     "Cache-Control": "no-cache",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'self'; script-src 'self' https://telegram.org; "
+    "Content-Security-Policy": "default-src 'self'; "
                                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
                                "frame-ancestors https://web.telegram.org https://*.telegram.org",
 }
@@ -288,6 +289,14 @@ STATIC_FILES = {name: STATIC_DIR / name for name in
 @router.get("/")
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers=SECURITY_HEADERS)
+
+
+@router.get("/telegram-web-app.js")
+async def telegram_script() -> Response:
+    script = await get_telegram_script()
+    if script is None:
+        raise HTTPException(503)
+    return Response(script, media_type="text/javascript", headers=SECURITY_HEADERS)
 
 
 @router.get("/{name}")
