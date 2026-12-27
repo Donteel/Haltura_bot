@@ -18,6 +18,7 @@ from sqlalchemy import func, select, update
 
 from test_publication_core import (ADMIN, USER, bad_request, run, web)  # задаёт и переменные окружения
 import web_server.miniapp as miniapp
+import web_server.telegram_script as telegram_script
 from aiogram.exceptions import TelegramNetworkError
 from database.base_model import AppRequestModel, PostModel, UserModel
 from utils.config import action_orm, orm_publications, orm_verified
@@ -308,6 +309,31 @@ def test_shop_is_sent_to_chat(scenario):
         assert "Магазин" in env.bot.to(USER)[0]
         env.bot.fail = lambda chat_id, text: bad_request("chat not found")
         assert (await api.call("shop", {}))[0] == 409
+    scenario(check)
+
+
+def test_telegram_script_is_cached_and_survives_failures(scenario, monkeypatch):
+    async def check(env, api):
+        clock, answers = SimpleNamespace(now=0.0), [OSError("нет связи"), b"v1", OSError("нет связи"), b"v2"]
+
+        async def download():
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        monkeypatch.setattr(telegram_script, "download", download)
+        monkeypatch.setattr(telegram_script, "time", SimpleNamespace(monotonic=lambda: clock.now))
+        monkeypatch.setattr(telegram_script, "_next_check", float("-inf"))
+        monkeypatch.setattr(telegram_script, "_script", None)
+
+        # (сколько прошло секунд, ответ): неудача, повтор через минуту, копия на сутки, старая копия при сбое
+        for passed, status, body in ((0, 503, None), (30, 503, None), (31, 200, b"v1"), (3600, 200, b"v1"),
+                                     (86400, 200, b"v1"), (61, 200, b"v2")):
+            clock.now += passed
+            responses = await asyncio.gather(*[api.client.get("/app/telegram-web-app.js") for _ in range(3)])
+            assert {response.status_code for response in responses} == {status}
+            assert body is None or responses[0].content == body
+        assert "telegram.org/js" not in (await api.client.get("/app/")).text
     scenario(check)
 
 
