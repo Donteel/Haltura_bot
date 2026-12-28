@@ -5,6 +5,7 @@ from database.crud.verified_management import VERIFIED_SERVICE_NAME, VERIFIED_SE
 from utils.config import orm_services
 
 from handlers import vacancy_management, shop_handlers, buy_posts_handlers
+from handlers import admin_handlers
 from handlers import user_handlers, new_post_handlers
 
 from utils.schedule_tasks import scheduler
@@ -25,6 +26,8 @@ async def main():
     await restore_publications()
     scheduler.start()
 
+    # первым: вход в админку не должен зависеть от проверок для работодателей
+    dp.include_router(admin_handlers.admin_router)
     dp.include_router(user_handlers.user_router)
     dp.include_router(new_post_handlers.create_post_router)
     dp.include_router(shop_handlers.shop_router)
@@ -37,12 +40,14 @@ async def main():
 
         await bot.delete_webhook(drop_pending_updates=True)
         # меню команд, которое Telegram показывает по кнопке «/»
-        await bot.set_my_commands([
+        commands = [
             BotCommand(command="start", description="Главное меню"),
             BotCommand(command="shop", description="Магазин публикаций и баланс"),
             BotCommand(command="rules", description="Правила публикации вакансий"),
             BotCommand(command="help", description="Помощь и связь с администраторами"),
-        ])
+        ]
+        await bot.set_my_commands(commands)
+        await admin_handlers.set_admin_commands(bot, commands)
 
         await setup_miniapp_button(bot)
 
