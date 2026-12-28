@@ -9,7 +9,7 @@ from utils.bot_instance import bot
 from aiogram.fsm.state import State
 from database.objects.message_object import MessageObject
 from utils.config import r, action_orm, gpt_key, orm_posts, orm_messages, storage, main_chat, \
-    orm_verified, orm_publications
+    orm_verified, orm_publications, VK_PUBLISH
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -310,14 +310,16 @@ async def notify_user(user_id: int, text: str) -> None:
         logging.error(f"Не удалось отправить сообщение пользователю {user_id}: {e}")
 
 
-async def send_post_to_channel(post) -> int:
-    """Отправляет вакансию в канал и возвращает номер сообщения."""
+async def channel_text(post) -> str:
+    """Вакансия в том виде, в каком она выходит в канале"""
     user_data = await action_orm.get_user(int(post.user_id))
     since = f"📆 В системе с: {user_data.created_at.strftime('%d.%m.%Y')}" if user_data else ""
-    message_obj = await bot.send_message(
-        chat_id=int(main_chat),
-        text=f"{post.post_text}\n\n{await verified_line_for(post.user_id)}{since}"
-    )
+    return f"{post.post_text}\n\n{await verified_line_for(post.user_id)}{since}"
+
+
+async def send_post_to_channel(post) -> int:
+    """Отправляет вакансию в канал и возвращает номер сообщения."""
+    message_obj = await bot.send_message(chat_id=int(main_chat), text=await channel_text(post))
     return message_obj.message_id
 
 
@@ -325,7 +327,7 @@ async def remember_published(post_id: int, message_id: int) -> None:
     """Записывает номер публикации. Вакансия уже в канале, поэтому сбой базы — не повод слать её снова."""
     for attempt in range(5):
         try:
-            await orm_publications.mark_published(post_id, message_id)
+            await orm_publications.mark_published(post_id, message_id, to_vk=VK_PUBLISH)
             return
         except Exception as e:
             logging.error(f"Вакансия {post_id} вышла ({message_id}), но не записана в базу: {e}")

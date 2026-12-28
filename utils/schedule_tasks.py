@@ -1,7 +1,8 @@
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from utils.other import channel_message, publish_due_posts
-from utils.config import scheduler
+from utils.config import VK_PUBLISH, scheduler
+from utils.vk_wall import sync_vk_wall
 import zoneinfo
 
 time_zone = zoneinfo.ZoneInfo('Europe/Moscow')
@@ -15,6 +16,17 @@ scheduler.add_job(
     coalesce=True,
     misfire_grace_time=None
 )
+
+# Копии вакансий в сообществе ВК
+if VK_PUBLISH:
+    scheduler.add_job(
+        sync_vk_wall,
+        IntervalTrigger(seconds=15),
+        id='sync_vk_wall',
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=None
+    )
 
 # Публикация рекламы бота
 scheduler.add_job(

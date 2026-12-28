@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database.base_model import (AppRequestModel, PostModel, PublicationQueueModel, BlackListModel, RejectReasonModel, UserLimitsModel,
-                                 ExtraLimitsModel, LimitLogsModel)
+                                 ExtraLimitsModel, LimitLogsModel, VkPostModel)
 from database.session_config import AsyncSessionLocal, with_session
 
 # Метки в post.job_id: вакансия стоит (или стояла) в очереди на публикацию.
@@ -272,14 +272,17 @@ class PublicationManagement:
         return QueueItem(post_id=post_id, attempts=attempts)
 
     @with_session
-    async def mark_published(self, session: AsyncSession, post_id: int, message_id: int) -> None:
-        """Вакансия вышла в канале"""
+    async def mark_published(self, session: AsyncSession, post_id: int, message_id: int,
+                             to_vk: bool = False) -> None:
+        """Вакансия вышла в канале. to_vk — поставить её копию в очередь на стену ВК."""
         await session.execute(
             update(PostModel).where(PostModel.id == post_id)
             .values(status='published', message_id=message_id)
             .execution_options(synchronize_session=False)
         )
         await session.execute(delete(PublicationQueueModel).where(PublicationQueueModel.post_id == post_id))
+        if to_vk:
+            session.add(VkPostModel(post_id=post_id, next_try_at=utc_now()))
         await session.commit()
 
     @with_session

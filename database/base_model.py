@@ -117,6 +117,18 @@ class PublicationQueueModel(AbstractModel):
     attempts: Mapped[int] = mapped_column(nullable=False, default=0)
 
 
+class VkPostModel(AbstractModel):
+    """Копия вакансии на стене сообщества ВК. Запись появляется, когда вакансия вышла в канале."""
+    __tablename__ = 'vk_posts'
+
+    post_id: Mapped[int] = mapped_column(ForeignKey(PostModel.id, ondelete='CASCADE'),
+                                         unique=True, nullable=False)
+    vk_post_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    state: Mapped[str] = mapped_column(nullable=False, default='waiting')  # waiting / published / closed / failed
+    attempts: Mapped[int] = mapped_column(nullable=False, default=0)
+    next_try_at: Mapped[datetime.datetime] = mapped_column(nullable=False)  # UTC
+
+
 class RejectReasonModel(AbstractModel):
     """Почему вакансия не вышла: показывается работодателю в мини-приложении"""
     __tablename__ = 'reject_reasons'
