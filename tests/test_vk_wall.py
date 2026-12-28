@@ -90,7 +90,7 @@ def test_close_and_block(scenario):
         await orm_posts.post_deactivate(first)
         await sync_vk_wall()
         await sync_vk_wall()
-        assert vk.calls[1][0] == "wall.edit" and vk.calls[1][1]["message"].startswith(vk_wall.CLOSED_TITLE)
+        assert vk.calls[1][0] == "wall.createComment" and vk.calls[1][1]["message"] == vk_wall.CLOSED_TEXT
         assert len(vk.calls) == 2 and await state(env) == "closed"
 
         second = await publish()
@@ -98,7 +98,10 @@ def test_close_and_block(scenario):
         await action_orm.add_to_blacklist(USER)
         await orm_posts.post_deactivate(second)
         await sync_vk_wall()
-        assert vk.calls[-1][0] == "wall.delete"
+        await sync_vk_wall()
+        # удалить запись ключ сообщества не может: ссылку один раз получает администратор
+        assert vk.calls[-1][0] == "wall.post"
+        assert len([text for text in env.bot.to(ADMIN) if "vk.ru/wall-5_77" in text]) == 1
     scenario(check)
 
 

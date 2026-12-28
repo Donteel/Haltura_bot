@@ -15,7 +15,7 @@ from utils.vacancy_service import plain_text
 from utils.vk_api import VkError, vk_call
 
 MAX_ATTEMPTS = 10
-CLOSED_TITLE = "❌ ВАКАНСИЯ ЗАКРЫТА"
+CLOSED_TEXT = "❌ ВАКАНСИЯ ЗАКРЫТА"
 
 
 def vk_text(channel_post: str) -> str:
@@ -46,18 +46,23 @@ async def publish_copy(post_id: int) -> None:
 
 
 async def close_copy(post_id: int, vk_post_id: int, blocked: bool) -> None:
-    """Вакансии заблокированных работодателей удаляются, остальные помечаются закрытыми."""
-    try:
-        if blocked:
-            await vk_call("wall.delete", owner_id=-VK_GROUP_ID, post_id=vk_post_id)
-        else:
-            text = vk_text(await channel_text(await orm_posts.get_post(post_id)))
-            await vk_call("wall.edit", owner_id=-VK_GROUP_ID, post_id=vk_post_id,
-                          message=f"{CLOSED_TITLE}\n\n{text}")
-    except VkError as e:
-        if "not found" not in str(e).lower():
-            raise
-        logging.info(f"Записи {vk_post_id} в ВК уже нет")
+    """
+    Менять и удалять записи ключ сообщества не может (ошибка 5), поэтому о закрытии
+    сообщает комментарий, а вакансию заблокированного работодателя удаляет администратор.
+    """
+    if blocked:
+        await admin_broadcast(await action_orm.get_admins_id(),
+                              f"Работодатель заблокирован. Удалите его вакансию {post_id} в ВК, "
+                              f"бот этого сделать не может:\n{wall_link(vk_post_id)}",
+                              keyboard=None)
+    else:
+        try:
+            await vk_call("wall.createComment", owner_id=-VK_GROUP_ID, post_id=vk_post_id,
+                          from_group=VK_GROUP_ID, message=CLOSED_TEXT, guid=f"closed-{post_id}")
+        except VkError as e:
+            if "not found" not in str(e).lower():
+                raise
+            logging.info(f"Записи {vk_post_id} в ВК уже нет")
     await orm_vk.finish(post_id, "closed")
 
 
