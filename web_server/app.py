@@ -2,22 +2,35 @@ import asyncio
 import html
 import json
 import logging
+from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from yookassa.domain.exceptions import BadRequestError, NotFoundError
 
+from utils.admin_actions import resume_broadcasts
 from utils.bot_instance import bot
+from database.base_model import create_tables
 from database.crud.verified_management import VERIFIED_SERVICE_NAME
 from utils.config import orm_services, action_orm
 from utils.other import admin_broadcast
+from web_server.admin import router as admin_router
 from web_server.miniapp import router as miniapp_router
 from web_server.payments import Payment  # здесь же настраиваются SHOP_ID/SHOP_KEY
 
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    await create_tables()
+    await resume_broadcasts()
+    yield
+
+
 # Весь сервер виден из интернета, описание API наружу не отдаём
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.include_router(miniapp_router)
+app.include_router(admin_router)
 
 # Уведомления, данные которых перепроверяем через API ЮKassa: событие -> статус платежа
 CHECKED_EVENTS = {

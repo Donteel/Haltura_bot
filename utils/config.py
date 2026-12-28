@@ -6,6 +6,7 @@ from redis import Redis
 
 from aiogram.fsm.storage.redis import RedisStorage
 
+from database.crud.admin_management import AdminManagement
 from database.crud.message_management import MessageManagementBase
 from database.crud.payment_management import PaymentManagementBase
 from database.crud.post_management import PostManagementBase
@@ -29,6 +30,9 @@ application_group = os.getenv('APPLICATION_GROUP')
 MINIAPP_URL = os.getenv('MINIAPP_URL', '')
 MINIAPP_ACCESS = os.getenv('MINIAPP_ACCESS', 'off').strip().lower()
 
+# Админка на сайте: сюда ведёт ссылка для входа, которую бот присылает по /admin
+ADMIN_URL = os.getenv('ADMIN_URL', 'https://spbworkbot.ru/admin/')
+
 action_orm = UserManagementBase()
 orm_posts = PostManagementBase()
 orm_messages = MessageManagementBase()
@@ -36,6 +40,7 @@ orm_payments = PaymentManagementBase()
 orm_services = ServiceManagement()
 orm_verified = VerifiedEmployerManagement()
 orm_publications = PublicationManagement()
+orm_admin = AdminManagement()
 
 r = Redis.from_url('redis://localhost:6379/15')
 

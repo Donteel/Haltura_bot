@@ -127,20 +127,6 @@ def btn_moderation(temp_id):
     return create_inline_keyboard([[btn_1,btn_2]])
 
 
-def btn_limit_act(recipient_id,value=0):
-
-    btn_1 = InlineKeyboardButton(text="➕",callback_data=f"counter:{value+1}:{recipient_id}")
-    btn_2 = InlineKeyboardButton(text=f"{value}",callback_data=f"none_data")
-    btn_3 = InlineKeyboardButton(text="➖", callback_data=f"counter:{value-1}:{recipient_id}")
-    btn_4 = InlineKeyboardButton(text="🚀 Выполнить", callback_data=f"add_limits:{recipient_id}:{value}")
-
-    return create_inline_keyboard(
-        [
-            [btn_1,btn_2,btn_3],
-            [btn_4]
-        ]
-    )
-
 def btn_pay_methods(methods_list: list[tuple]):
     btn_list = []
     for method in methods_list:

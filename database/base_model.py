@@ -229,6 +229,43 @@ class VerifiedEmployerModel(AbstractModel):
     granted_by = mapped_column(BigInteger, nullable=True)
 
 
+class AdminLoginModel(AbstractModel):
+    """
+    Одноразовая ссылка для входа в админку на сайте. Хранится только хеш ключа.
+    Ссылку присылает основной бот по команде /admin.
+    """
+    __tablename__ = 'admin_logins'
+
+    admin_id = mapped_column(BigInteger, nullable=False)
+    token_hash: Mapped[str] = mapped_column(unique=True, nullable=False)
+    expires_at: Mapped[datetime.datetime] = mapped_column(nullable=False)  # UTC
+
+
+class AdminSessionModel(AbstractModel):
+    """Открытый вход в админку на сайте. В cookie лежит ключ, здесь — его хеш."""
+    __tablename__ = 'admin_sessions'
+
+    admin_id = mapped_column(BigInteger, nullable=False)
+    token_hash: Mapped[str] = mapped_column(unique=True, nullable=False)
+    expires_at: Mapped[datetime.datetime] = mapped_column(nullable=False)  # UTC
+
+
+class BroadcastModel(AbstractModel):
+    """
+    Рассылка из админки. last_user_id — до какого пользователя дошли (по возрастанию ID),
+    поэтому после перезапуска сервера рассылка продолжается с того же места.
+    """
+    __tablename__ = 'broadcasts'
+
+    admin_id = mapped_column(BigInteger, nullable=False)
+    text: Mapped[str] = mapped_column(nullable=False)
+    status: Mapped[str] = mapped_column(nullable=False, default='running')  # running / done / stopped / failed
+    total: Mapped[int] = mapped_column(nullable=False)
+    last_user_id = mapped_column(BigInteger, nullable=False, default=0)
+    sent: Mapped[int] = mapped_column(nullable=False, default=0)
+    blocked: Mapped[int] = mapped_column(nullable=False, default=0)
+
+
 async def create_tables():
     # Создание всех таблиц на основе моделей
     async with engine.begin() as conn:
