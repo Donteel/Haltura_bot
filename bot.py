@@ -2,10 +2,10 @@ from aiogram.types import BotCommand
 
 from database.base_model import create_tables
 from database.crud.verified_management import VERIFIED_SERVICE_NAME, VERIFIED_SERVICE_PRICE
-from utils.config import orm_services
+from utils.config import BOT_PUBLISHING, orm_services
 
 from handlers import vacancy_management, shop_handlers, buy_posts_handlers
-from handlers import admin_handlers
+from handlers import admin_handlers, app_only_handlers
 from handlers import user_handlers, new_post_handlers
 
 from utils.schedule_tasks import scheduler
@@ -28,6 +28,8 @@ async def main():
 
     # первым: вход в админку не должен зависеть от проверок для работодателей
     dp.include_router(admin_handlers.admin_router)
+    if not BOT_PUBLISHING:
+        dp.include_router(app_only_handlers.app_only_router)
     dp.include_router(user_handlers.user_router)
     dp.include_router(new_post_handlers.create_post_router)
     dp.include_router(shop_handlers.shop_router)
@@ -46,6 +48,8 @@ async def main():
             BotCommand(command="rules", description="Правила публикации вакансий"),
             BotCommand(command="help", description="Помощь и связь с администраторами"),
         ]
+        if not BOT_PUBLISHING:
+            commands = [command for command in commands if command.command != "shop"]
         await bot.set_my_commands(commands)
         await admin_handlers.set_admin_commands(bot, commands)
 

@@ -4,7 +4,7 @@ from aiogram import BaseMiddleware
 from aiogram.types import TelegramObject, Message, CallbackQuery
 
 from database.crud.user_management import STARTER_POSTS
-from utils.config import action_orm
+from utils.config import BOT_PUBLISHING, action_orm
 
 
 class CheckLimitMiddleware(BaseMiddleware):
@@ -28,7 +28,8 @@ class CheckLimitMiddleware(BaseMiddleware):
                     logging.info(f"Пользователю {event.chat.id} выданы стартовые публикации")
                     await event.answer(
                         f"🎁 <b>Вам начислено {STARTER_POSTS} публикаций вакансий.</b>\n"
-                        "Когда они закончатся, публикации можно докупить по команде /shop"
+                        "Когда они закончатся, публикации можно докупить "
+                        + ("по команде /shop" if BOT_PUBLISHING else "в приложении")
                     )
             except Exception as e:
                 logging.error(f"Не удалось выдать стартовые публикации {event.chat.id}: {e}")

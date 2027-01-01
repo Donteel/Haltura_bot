@@ -1,13 +1,16 @@
-from aiogram.types import KeyboardButton, InlineKeyboardButton
+from aiogram.types import KeyboardButton, InlineKeyboardButton, WebAppInfo
 from aiogram.utils.keyboard import ReplyKeyboardBuilder, InlineKeyboardBuilder
 import logging
+
+from utils.config import BOT_PUBLISHING, MINIAPP_URL
+
 logging.basicConfig(level=logging.INFO)
 
 
 def create_reply_keyboard(buttons: tuple,resize_keyboard=True, adjust=1):
     keyboard = ReplyKeyboardBuilder()
     keyboard.add(*buttons)
-    keyboard.adjust(adjust)
+    keyboard.adjust(*((adjust,) if isinstance(adjust, int) else adjust))
     return keyboard.as_markup(resize_keyboard=resize_keyboard)
 
 def create_inline_keyboard(buttons: tuple | list,adjust: int|list=1):
@@ -17,7 +20,21 @@ def create_inline_keyboard(buttons: tuple | list,adjust: int|list=1):
     return keyboard.as_markup()
 
 
+# название кнопки, которая открывает приложение
+APP_BUTTON_TEXT = 'Опубликовать'
+
+
+def btn_open_app():
+    return create_inline_keyboard([[InlineKeyboardButton(text=APP_BUTTON_TEXT, web_app=WebAppInfo(url=MINIAPP_URL))]])
+
+
 def btn_home():
+
+    if not BOT_PUBLISHING:
+        # приложение из такой кнопки не получает данные для входа, поэтому бот пришлёт ссылку на него
+        return create_reply_keyboard((KeyboardButton(text=f'📤 {APP_BUTTON_TEXT}'),
+                                      KeyboardButton(text='📜 Правила'),
+                                      KeyboardButton(text='❓ Помощь')), adjust=(1, 2))
 
     btn_1 = KeyboardButton(text='📤 Отправить готовую')
     btn_2 = KeyboardButton(text='📝 Создать вручную')

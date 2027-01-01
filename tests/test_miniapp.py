@@ -18,10 +18,12 @@ from sqlalchemy import func, select, update
 
 from test_publication_core import (ADMIN, USER, bad_request, run, web)  # задаёт и переменные окружения
 import web_server.miniapp as miniapp
+import web_server.payments as payments
 import web_server.telegram_script as telegram_script
 from aiogram.exceptions import TelegramNetworkError
 from database.base_model import AppRequestModel, PostModel, UserModel
-from utils.config import action_orm, orm_publications, orm_verified
+from database.crud.verified_management import VERIFIED_SERVICE_NAME
+from utils.config import action_orm, orm_publications, orm_services, orm_verified
 from utils.miniapp_button import setup_miniapp_button
 import utils.miniapp_button as miniapp_button
 from utils.other import publish_due_posts
@@ -77,6 +79,7 @@ def scenario(tmp_path, monkeypatch):
             monkeypatch.setattr(miniapp, "check_member_status", check_member_status)
             monkeypatch.setattr(miniapp, "MINIAPP_ACCESS", "all")
             miniapp._submits.clear()
+            miniapp._payments.clear()
             api = Api()
             async with api.client:
                 await function(env, api)
@@ -303,12 +306,74 @@ def test_close(scenario):
 
 # ---------- прочее
 
-def test_shop_is_sent_to_chat(scenario):
+async def fill_shop():
+    """Пакеты в базе вперемешку, как их мог добавить администратор"""
+    for name, price, quan in (("20 штук", 1600, 20), (VERIFIED_SERVICE_NAME, 150, 0), ("1 штука", 150, 1), ("5 штук", 599.5, 5)):
+        await orm_services.ensure_service(name, price, quan)
+
+
+def test_shop_shows_packages_and_mark(scenario):
     async def check(env, api):
-        assert (await api.call("shop", {}))[0] == 200
-        assert "Магазин" in env.bot.to(USER)[0]
-        env.bot.fail = lambda chat_id, text: bad_request("chat not found")
-        assert (await api.call("shop", {}))[0] == 409
+        assert (await api.call("shop"))[1] == {"packages": [], "verified": None}
+        await fill_shop()
+        shop = (await api.call("shop"))[1]
+        assert [(item["quantity"], item["price"], item["saving"]) for item in shop["packages"]] == [
+            (1, 150, 0), (5, 599.5, 20), (20, 1600, 47)]
+        assert shop["verified"]["price"] == 150 and not shop["verified"]["owned"]
+        await orm_verified.verify(USER)
+        assert (await api.call("shop"))[1]["verified"]["owned"]
+    scenario(check)
+
+
+def test_payment_from_app_is_credited(scenario, monkeypatch):
+    async def check(env, api):
+        await fill_shop()
+        shop, orders = (await api.call("shop"))[1], []
+
+        def create(order, key):
+            orders.append(order)
+            return SimpleNamespace(id="p1", confirmation=SimpleNamespace(confirmation_url="https://yookassa.test/p1"))
+        monkeypatch.setattr(payments.Payment, "create", create)
+        package = shop["packages"][1]
+        assert await api.call("payments", {"service_id": package["id"], "email": " a@b.ru "}) == (
+            200, {"id": "p1", "url": "https://yookassa.test/p1"})
+        assert orders[0]["amount"] == {"value": "599.50", "currency": "RUB"}
+        assert orders[0]["metadata"] == {"user_id": USER, "service_id": package["id"]}
+        assert orders[0]["receipt"]["customer"]["email"] == "a@b.ru"
+        assert (await api.call("payments/p1"))[1] == {"paid": False, "balance": 5}
+
+        paid = {"id": "p1", "status": "succeeded", **{key: orders[0][key] for key in ("amount", "metadata")}}
+        monkeypatch.setattr(web.Payment, "find_one", lambda payment_id: SimpleNamespace(json=lambda: json.dumps(paid)))
+        for _ in range(2):
+            await api.client.post("/payment/yookassa/webhook", json={"event": "payment.succeeded", "object": {"id": "p1"}})
+        assert (await api.call("payments/p1"))[1] == {"paid": True, "balance": 10}
+        # чужой платёж не виден
+        assert not (await api.call("payments/p1", user_id=STRANGER))[1]["paid"]
+    scenario(check)
+
+
+def test_payment_refusals(scenario, monkeypatch):
+    async def check(env, api):
+        await fill_shop()
+        shop = (await api.call("shop"))[1]
+
+        def create(order, key):
+            raise OSError("нет связи")
+        monkeypatch.setattr(payments.Payment, "create", create)
+
+        async def pay(service_id, email="a@b.ru"):
+            status, body = await api.call("payments", {"service_id": service_id, "email": email})
+            return status, body["detail"]["code"] if isinstance(body["detail"], dict) else None
+        package = shop["packages"][0]["id"]
+        assert await pay(999) == (404, "no_package")
+        assert await pay(package) == (502, "payment")
+        for email in ("", "a@b", "a b@c.ru"):
+            assert (await pay(package, email))[0] == 422
+        await orm_verified.verify(USER)
+        assert await pay(shop["verified"]["id"]) == (409, "already_verified")
+        for _ in range(7):
+            await pay(package)
+        assert await pay(package) == (429, "too_often")
     scenario(check)
 
 
@@ -354,6 +419,7 @@ def test_menu_button(scenario, monkeypatch):
 
             async def set_chat_menu_button(chat_id, menu_button):
                 seen[chat_id] = menu_button.type
+                assert menu_button.type == "default" or menu_button.text == "Опубликовать"
             monkeypatch.setattr(miniapp_button, "MINIAPP_ACCESS", access)
             monkeypatch.setattr(miniapp_button, "MINIAPP_URL", "https://example.org/app/")
             await setup_miniapp_button(SimpleNamespace(set_chat_menu_button=set_chat_menu_button))
