@@ -76,7 +76,9 @@ const MESSAGES = {
   too_often: 'Слишком много отправок подряд. Подождите 10 минут.',
   not_published: 'Закрыть можно только вакансию, которая вышла в канале.',
   not_found: 'Вакансия не найдена.',
-  cannot_write: 'Бот пока не может вам написать. Откройте чат с ботом и нажмите «Запустить».',
+  no_package: 'Этот пакет больше не продаётся. Откройте пополнение заново.',
+  already_verified: 'У вас уже есть пометка «Проверенный работодатель».',
+  payment: 'Не удалось открыть оплату. Попробуйте ещё раз через минуту.',
 };
 const say = (code, text = MESSAGES[code] || MESSAGES.server) => {
   if (since('6.2')) tg.showAlert(text); else alert(text);
@@ -202,33 +204,106 @@ const showProblem = error => {
       foot(button('Открыть канал', () => tg.openTelegramLink(error.extra.link)), button('Я подписался', loadHome, 'soft'))],
     blocked: () => [message('close', 'Доступ закрыт', 'Вы в чёрном списке. Если это ошибка, напишите администратору канала.')],
     closed: () => [message('clock', 'Скоро откроемся', 'Приложение ещё проверяется. Пока публикуйте вакансии через бота.')],
-    auth: () => [message('close', 'Откройте приложение в боте', 'Войти можно только из Telegram: зайдите в чат с ботом и нажмите кнопку «Вакансии».')],
+    auth: () => [message('close', 'Откройте приложение в боте', 'Войти можно только из Telegram: зайдите в чат с ботом и нажмите кнопку «Опубликовать».')],
     expired: () => [message('clock', 'Приложение открыто давно', 'Закройте его и откройте снова из чата с ботом.')],
   };
   show(page(...(screens[error.code] || (() => [message('close', 'Не получилось загрузить', MESSAGES[error.code] || MESSAGES.server), retry]))()));
 };
 
-/* ---------- пополнение: магазин остаётся в чате с ботом ---------- */
+/* ---------- пополнение ---------- */
 const canWrite = () => new Promise(resolve => {
   const user = tg.initDataUnsafe && tg.initDataUnsafe.user;
   if (!since('6.9') || (user && user.allows_write_to_pm)) resolve(true);
   else tg.requestWriteAccess(resolve);
 });
-const openShop = async event => {
-  const pressed = event.currentTarget;
-  pressed.disabled = true;
-  await canWrite();
+const rubles = price => `${price.toFixed(Number.isInteger(price) ? 0 : 2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0')}\u00a0₽`;
+const posts = n => `${n} ${plural(n, 'публикация', 'публикации', 'публикаций')}`;
+
+const openShop = async () => {
+  const id = show(waiting('Загружаем…'), loadHome);
   try {
-    await api('shop', {});
-    tg.close();
-  } catch (error) { say(error.code); }
-  pressed.disabled = false;
+    const shop = await api('shop');
+    if (id === screenId) showShop(shop);
+  } catch (error) { if (id === screenId) showProblem(error); }
+};
+const showShop = shop => {
+  const items = shop.packages.map(item => ({
+    ...item, title: posts(item.quantity),
+    hint: item.quantity > 1 ? `${rubles(Math.round(item.price / item.quantity * 100) / 100)} за одну` : '',
+  }));
+  if (shop.verified && !shop.verified.owned) items.push({ ...shop.verified, title: 'Проверенный работодатель', hint: 'Пометка во всех вакансиях и выход без 5 минут ожидания' });
+  if (!items.length) {
+    show(page(message('clock', 'Пакетов пока нет', 'Загляните позже или напишите администратору.'), foot(button('На главную', loadHome, 'soft'))), loadHome);
+    return;
+  }
+  let chosen = items[0];
+  const pay = button('', async () => {
+    const email = store.get('email') || '';
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { mark(input, 'Проверьте email, например name@mail.ru'); input.focus(); return; }
+    const id = screenId;
+    pay.disabled = true;
+    try {
+      const payment = await api('payments', { service_id: chosen.id, email });
+      if (id === screenId) { tg.openLink(payment.url); showPaying(payment, chosen); }
+    } catch (error) { say(error.code); }
+    pay.disabled = false;
+  });
+  const list = h('div', { role: 'radiogroup', 'aria-label': 'Что купить' });
+  const draw = () => {
+    list.replaceChildren(...items.map(item => h('button', {
+      type: 'button', class: `card pack ${item === chosen ? 'on' : ''}`, role: 'radio', 'aria-checked': String(item === chosen),
+      onclick: () => { chosen = item; draw(); },
+    }, h('i'), h('span', {}, h('b', {}, item.title), item.hint && h('small', {}, item.hint)),
+    h('span', { class: 'price' }, h('b', {}, rubles(item.price)), item.saving > 0 && h('small', { class: 'ok' }, `выгода ${item.saving}%`)))));
+    pay.textContent = `Оплатить ${rubles(chosen.price)}`;
+  };
+  draw();
+  const input = h('input', { id: 'email', type: 'email', inputMode: 'email', autocomplete: 'email', placeholder: 'name@mail.ru', maxLength: 254, value: store.get('email') || '' });
+  input.addEventListener('input', () => { store.set('email', input.value.trim()); unmark(input); });
+  show(page(h('h1', {}, 'Сколько публикаций добавить?'), h('p', { class: 'sub' }, '1 публикация = 1 вакансия. Не сгорают.'), list,
+    h('label', { htmlFor: 'email' }, 'Email для чека'), input,
+    foot(h('p', { class: 'note' }, 'Оплата через ЮKassa'), pay)), loadHome);
+};
+
+/* Зачисление приходит на сервер от ЮKassa, приложение только ждёт его */
+const showPaying = (payment, item) => {
+  const started = Date.now();
+  const late = h('p', { class: 'sub', hidden: true }, 'Оплатили, а публикации не пришли? Напишите администратору: кнопка «Помощь» в чате с ботом.');
+  const id = show(page(h('div', { class: 'mid', role: 'status' }, h('div', { class: 'spin' }), h('h1', {}, 'Ждём оплату'),
+    h('p', { class: 'sub' }, `${item.title}, ${rubles(item.price)}. Страница оплаты открылась в браузере. После оплаты вернитесь сюда, зачисление обычно занимает до минуты.`), late),
+  foot(button('Открыть оплату ещё раз', () => tg.openLink(payment.url)), button('К моим вакансиям', loadHome, 'soft'))), openShop);
+  const check = async () => {
+    try {
+      const status = await api(`payments/${payment.id}`);
+      if (id !== screenId) return;
+      if (status.paid) { showPaid(item, status.balance); return; }
+    } catch { /* проверим ещё раз */ }
+    if (id !== screenId) return;
+    late.hidden = Date.now() - started < 180000;
+    timer = setTimeout(check, late.hidden ? 4000 : 15000);
+  };
+  timer = setTimeout(check, 4000);
+};
+const showPaid = (item, balance) => {
+  if (me) me.balance = balance;
+  haptic('success');
+  show(page(message('check', 'Оплата прошла', item.quantity ? `На балансе ${posts(balance)}. Чек придёт на email.` : 'Пометка «Проверенный работодатель» появится в ваших новых вакансиях. Чек придёт на email.'),
+    foot(me && balance > 0 && button('Новая вакансия', startVacancy), button('К моим вакансиям', loadHome, 'soft'))), loadHome);
 };
 const showNoBalance = () => show(page(message('plus', 'Публикации закончились', 'Пополните баланс, и можно будет отправить вакансию. Черновик сохранится.'),
   foot(button('Пополнить', openShop), button('На главную', loadHome, 'soft'))), loadHome);
 
 /* ---------- форма ---------- */
 const bar = step => h('div', { class: 'bar', role: 'img', 'aria-label': `Шаг ${step} из 3` }, [1, 2, 3].map(i => h('i', { class: i <= step ? 'on' : '' })));
+const mark = (input, text) => {
+  input.classList.add('wrong');
+  if (!document.getElementById(`${input.id}-error`)) input.after(h('p', { class: 'err', id: `${input.id}-error` }, text));
+};
+const unmark = input => {
+  input.classList.remove('wrong');
+  const error = document.getElementById(`${input.id}-error`);
+  if (error) error.remove();
+};
 const field = (name, label, placeholder, max, rows = 0) => {
   const multiline = rows > 0;
   const input = h(multiline ? 'textarea' : 'input', { id: name, name, value: form[name], placeholder, ...(max ? { maxLength: max } : {}), autocomplete: 'off', ...(multiline ? { rows } : { type: 'text' }) });
@@ -237,9 +312,7 @@ const field = (name, label, placeholder, max, rows = 0) => {
     form[name] = input.value;
     saveForm();
     grow();
-    input.classList.remove('wrong');
-    const error = document.getElementById(`${name}-error`);
-    if (error) error.remove();
+    unmark(input);
   });
   requestAnimationFrame(grow);
   return [h('label', { htmlFor: name }, label), input];
@@ -257,9 +330,8 @@ const filled = names => {
   let first = null;
   for (const name of names) {
     const input = document.getElementById(name);
-    if (form[name].trim() || document.getElementById(`${name}-error`)) { if (!form[name].trim()) first = first || input; continue; }
-    input.classList.add('wrong');
-    input.after(h('p', { class: 'err', id: `${name}-error` }, 'Заполните это поле'));
+    if (form[name].trim()) continue;
+    mark(input, 'Заполните это поле');
     first = first || input;
   }
   if (first) first.focus();

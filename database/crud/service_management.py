@@ -62,6 +62,13 @@ class ServiceManagement:
         return service if service else None
 
     @with_session
+    async def is_paid(self, session: AsyncSession, user_id: int, payment_id: str) -> bool:
+        """Засчитан ли этот платёж пользователю"""
+        stmt = select(OrdersModel.id).where(OrdersModel.order_uuid == literal(payment_id, String),
+                                            OrdersModel.user_id == user_id)
+        return (await session.execute(stmt)).first() is not None
+
+    @with_session
     async def record_payment(self, session: AsyncSession, payment_id: str, user_id: int, service_id: int,
                              amount: float, created_at: Optional[datetime], quantity: int = 0) -> bool:
         """

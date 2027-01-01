@@ -21,17 +21,18 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, StringConstraints, model_validator
 
 from database.crud.publication_management import UserPost, utc_now
-from database.crud.verified_management import VERIFIED_SKIP_AI_CHECK
-from handlers.shop_handlers import get_other_services, get_packages, shop_text
-from utils.keyboards import SUBSCRIBE_LINK, btn_shop
+from database.crud.verified_management import VERIFIED_SERVICE_NAME, VERIFIED_SKIP_AI_CHECK
+from handlers.shop_handlers import base_unit_price, get_other_services, get_packages, savings_percent
+from utils.keyboards import SUBSCRIBE_LINK
 from utils.bot_instance import bot
 from utils.config import (MINIAPP_ACCESS, action_orm, bot_token, main_chat, orm_posts,
-                          orm_publications, orm_verified)
+                          orm_publications, orm_services, orm_verified)
 from utils.other import check_member_status
 from utils.submission import MAX_POST_LENGTH, telegram_length
 from utils.vacancy_service import (CLOSE_FAILED, NO_BALANCE, build_post_text, close_post, hidden_username_reason,
                                    is_missing_contact, moderate, plain_text, post_title, submit_approved,
                                    submit_for_review)
+from web_server.payments import start_payment
 from web_server.telegram_script import get_telegram_script
 
 STATIC_DIR = Path(__file__).parent / "miniapp"
@@ -44,6 +45,10 @@ INIT_DATA_MAX_AGE = timedelta(hours=24)
 # Каждая отправка — платный запрос к ИИ, поэтому не больше 10 за 10 минут
 SUBMIT_LIMIT, SUBMIT_WINDOW = 10, 600
 _submits: dict[int, deque] = defaultdict(deque)
+_payments: dict[int, deque] = defaultdict(deque)
+
+# Сюда человек возвращается со страницы оплаты
+BOT_LINK = "https://t.me/Haltura98_bot"
 
 SECURITY_HEADERS = {
     "Cache-Control": "no-cache",
@@ -200,8 +205,8 @@ class Submission(BaseModel):
         return html.escape(self.text, quote=False)
 
 
-def check_rate(user_id: int) -> None:
-    times, now = _submits[user_id], time.monotonic()
+def check_rate(history: dict[int, deque], user_id: int) -> None:
+    times, now = history[user_id], time.monotonic()
     while times and now - times[0] > SUBMIT_WINDOW:
         times.popleft()
     if len(times) >= SUBMIT_LIMIT:
@@ -224,7 +229,7 @@ async def submit_post(submission: Submission, employer: CurrentEmployer) -> dict
         return {"status": "processing"}
 
     try:
-        check_rate(employer.id)
+        check_rate(_submits, employer.id)
         post_text = submission.post_text()
         if telegram_length(plain_text(post_text)) > MAX_POST_LENGTH:
             raise refuse(422, "too_long")
@@ -269,16 +274,47 @@ async def close(post_id: int, employer: CurrentEmployer) -> dict:
     return post_view(await find_post(employer, post_id))
 
 
-@router.post("/api/shop")
-async def open_shop(employer: CurrentEmployer) -> dict:
-    """Присылает в чат магазин бота: оплата пока остаётся там"""
-    items = await get_packages() + await get_other_services()
+@router.get("/api/shop")
+async def shop(employer: CurrentEmployer) -> dict:
+    """Те же пакеты и цены, что в магазине бота"""
+    packages = await get_packages()
+    base = base_unit_price(packages)
+    verified = await orm_verified.is_verified(employer.id)
+    return {
+        "packages": [{"id": id_, "quantity": quantity, "price": price, "saving": savings_percent(price, quantity, base)}
+                     for id_, _, price, quantity in packages],
+        # других услуг без публикаций сейчас нет: оплата любой такой услуги выдаёт пометку
+        "verified": next(({"id": id_, "price": price, "owned": verified}
+                          for id_, name, price, _ in await get_other_services() if name == VERIFIED_SERVICE_NAME), None),
+    }
+
+
+class Purchase(BaseModel):
+    service_id: int
+    email: Annotated[str, StringConstraints(strip_whitespace=True, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
+
+
+@router.post("/api/payments")
+async def pay(purchase: Purchase, employer: CurrentEmployer) -> dict:
+    check_rate(_payments, employer.id)
+    service = next((item for item in await orm_services.get_services() if item.id == purchase.service_id), None)
+    if service is None or not (service.quan or service.service_name == VERIFIED_SERVICE_NAME):
+        raise refuse(404, "no_package")
+    if service.service_name == VERIFIED_SERVICE_NAME and await orm_verified.is_verified(employer.id):
+        raise refuse(409, "already_verified")
     try:
-        await bot.send_message(chat_id=employer.id, text=await shop_text(employer.id), reply_markup=btn_shop(items))
-    except TelegramAPIError as e:
-        logging.error(f"Не удалось прислать магазин {employer.id}: {e}")
-        raise refuse(409, "cannot_write")
-    return {"status": "ok"}
+        payment_id, url = await start_payment(amount=service.service_price, return_url=BOT_LINK, user_id=employer.id,
+                                              service_id=service.id, email=purchase.email)
+    except Exception as e:
+        logging.error(f"Не удалось создать платёж для {employer.id}: {e!r}")
+        raise refuse(502, "payment")
+    return {"id": payment_id, "url": url}
+
+
+@router.get("/api/payments/{payment_id}")
+async def payment_status(payment_id: str, employer: CurrentEmployer) -> dict:
+    """Зачислен ли платёж. Зачисляет его уведомление ЮKassa (web_server/app.py)."""
+    return {"paid": await orm_services.is_paid(employer.id, payment_id), "balance": await get_balance(employer.id)}
 
 
 # имена перечислены явно: наружу отдаются только эти файлы

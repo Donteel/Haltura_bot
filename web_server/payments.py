@@ -1,4 +1,4 @@
-import hashlib
+import asyncio
 import os
 import uuid
 
@@ -17,16 +17,19 @@ Configuration.secret_key = shop_key
 
 
 
-async def create_payment(amount: float,
-                         return_url: str,
-                         user_id:int,
-                         service_id: int,
-                         email:str,
-                         currency="RUB"):
+async def start_payment(amount: float,
+                        return_url: str,
+                        user_id:int,
+                        service_id: int,
+                        email:str,
+                        currency="RUB") -> tuple[str, str]:
+    """Создаёт платёж в ЮKassa. Возвращает его номер и ссылку на страницу оплаты."""
 
     service_data = await orm_services.get_service_by_id(service_id)
 
-    payment = Payment.create(
+    # запрос к ЮKassa блокирующий: в отдельном потоке он не останавливает остальных
+    payment = await asyncio.to_thread(
+        Payment.create,
         {
         "amount": {
             "value": f"{float(amount):.2f}",
@@ -60,7 +63,11 @@ async def create_payment(amount: float,
         }
     }, uuid.uuid4())
 
-    result = payment.confirmation
-    return result.confirmation_url
+    return payment.id, payment.confirmation.confirmation_url
+
+
+async def create_payment(**order) -> str:
+    """Ссылка на страницу оплаты"""
+    return (await start_payment(**order))[1]
 
 

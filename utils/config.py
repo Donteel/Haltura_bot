@@ -30,6 +30,11 @@ application_group = os.getenv('APPLICATION_GROUP')
 MINIAPP_URL = os.getenv('MINIAPP_URL', '')
 MINIAPP_ACCESS = os.getenv('MINIAPP_ACCESS', 'off').strip().lower()
 
+# Публикация и магазин в самом боте. off оставляет боту только уведомления, но лишь когда
+# приложение открыто для всех: иначе работодателям было бы негде публиковать
+BOT_PUBLISHING = not (os.getenv('BOT_PUBLISHING', 'on').strip().lower() == 'off'
+                      and MINIAPP_ACCESS == 'all' and MINIAPP_URL)
+
 # Админка на сайте: сюда ведёт ссылка для входа, которую бот присылает по /admin
 ADMIN_URL = os.getenv('ADMIN_URL', 'https://spbworkbot.ru/admin/')
 
