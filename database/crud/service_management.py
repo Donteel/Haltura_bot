@@ -3,9 +3,10 @@ from datetime import datetime
 from typing import Optional
 
 from sqlalchemy import DateTime, String, insert, literal, select
+from sqlalchemy.dialects.sqlite import insert as upsert
 from sqlalchemy.ext.asyncio.session import AsyncSession
 
-from database.base_model import ServiceModel, OrdersModel, VerifiedEmployerModel
+from database.base_model import ReceiptEmailModel, ServiceModel, OrdersModel, VerifiedEmployerModel
 from database.crud.publication_management import add_extra
 from database.objects.service_object import ServiceObject
 from database.session_config import AsyncSessionLocal, with_session
@@ -60,6 +61,16 @@ class ServiceManagement:
         service = ServiceObject.model_validate(result.__dict__)
 
         return service if service else None
+
+    @with_session
+    async def get_receipt_email(self, session: AsyncSession, user_id: int) -> Optional[str]:
+        return await session.scalar(select(ReceiptEmailModel.email).where(ReceiptEmailModel.user_id == user_id))
+
+    @with_session
+    async def save_receipt_email(self, session: AsyncSession, user_id: int, email: str) -> None:
+        await session.execute(upsert(ReceiptEmailModel).values(user_id=user_id, email=email)
+                              .on_conflict_do_update(index_elements=["user_id"], set_={"email": email}))
+        await session.commit()
 
     @with_session
     async def is_paid(self, session: AsyncSession, user_id: int, payment_id: str) -> bool:

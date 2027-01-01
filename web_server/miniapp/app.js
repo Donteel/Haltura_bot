@@ -238,7 +238,7 @@ const showShop = shop => {
   }
   let chosen = items[0];
   const pay = button('', async () => {
-    const email = store.get('email') || '';
+    const email = input.value.trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { mark(input, 'Проверьте email, например name@mail.ru'); input.focus(); return; }
     const id = screenId;
     pay.disabled = true;
@@ -258,10 +258,15 @@ const showShop = shop => {
     pay.textContent = `Оплатить ${rubles(chosen.price)}`;
   };
   draw();
-  const input = h('input', { id: 'email', type: 'email', inputMode: 'email', autocomplete: 'email', placeholder: 'name@mail.ru', maxLength: 254, value: store.get('email') || '' });
-  input.addEventListener('input', () => { store.set('email', input.value.trim()); unmark(input); });
+  const input = h('input', { id: 'email', type: 'email', inputMode: 'email', autocomplete: 'email', placeholder: 'name@mail.ru', maxLength: 254, value: shop.email || '' });
+  input.addEventListener('input', () => unmark(input));
+  const label = h('label', { htmlFor: 'email' }, 'Email для чека');
+  // email уже известен: показываем его строкой, поле открывается по «Изменить»
+  const receipt = h('div', {}, shop.email ? h('button', {
+    type: 'button', class: 'card pack receipt', onclick: () => { receipt.replaceChildren(label, input); input.focus(); },
+  }, h('span', {}, h('small', {}, 'Чек придёт на'), h('b', {}, shop.email)), h('span', { class: 'change' }, 'Изменить')) : [label, input]);
   show(page(h('h1', {}, 'Сколько публикаций добавить?'), h('p', { class: 'sub' }, '1 публикация = 1 вакансия. Не сгорают.'), list,
-    h('label', { htmlFor: 'email' }, 'Email для чека'), input,
+    receipt,
     foot(h('p', { class: 'note' }, 'Оплата через ЮKassa'), pay)), loadHome);
 };
 
