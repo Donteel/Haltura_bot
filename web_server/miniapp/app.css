@@ -65,3 +65,4 @@ input:focus,textarea:focus{border-color:var(--brand);outline:0}
 .pack.on i{border:7px solid var(--brand);opacity:1}
 .pack span{flex:1}.pack b{display:block;font-weight:600;font-size:17px}.pack small{display:block;font-size:14px;color:var(--mut);margin-top:2px}.pack small.ok{color:var(--ok)}
 .pack .price{flex:none;text-align:right}.pack .price b{font-family:Rubik,sans-serif;font-variant-numeric:tabular-nums}
+.pack.receipt{margin-top:22px}.pack.receipt b{font-size:16px}.pack .change{flex:none;color:var(--softink);font-weight:600;font-size:15px}

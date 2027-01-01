@@ -314,7 +314,7 @@ async def fill_shop():
 
 def test_shop_shows_packages_and_mark(scenario):
     async def check(env, api):
-        assert (await api.call("shop"))[1] == {"packages": [], "verified": None}
+        assert (await api.call("shop"))[1] == {"packages": [], "verified": None, "email": None}
         await fill_shop()
         shop = (await api.call("shop"))[1]
         assert [(item["quantity"], item["price"], item["saving"]) for item in shop["packages"]] == [
@@ -349,6 +349,22 @@ def test_payment_from_app_is_credited(scenario, monkeypatch):
         assert (await api.call("payments/p1"))[1] == {"paid": True, "balance": 10}
         # чужой платёж не виден
         assert not (await api.call("payments/p1", user_id=STRANGER))[1]["paid"]
+    scenario(check)
+
+
+def test_receipt_email_is_remembered(scenario, monkeypatch):
+    async def check(env, api):
+        await fill_shop()
+        monkeypatch.setattr(payments.Payment, "create", lambda order, key: SimpleNamespace(
+            id="p1", confirmation=SimpleNamespace(confirmation_url="https://yookassa.test/p1")))
+        package = (await api.call("shop"))[1]["packages"][0]["id"]
+        for email in ("a@b.ru", "new@b.ru"):
+            assert (await api.call("payments", {"service_id": package, "email": email}))[0] == 200
+            assert (await api.call("shop"))[1]["email"] == email
+        # неверный адрес не заменяет сохранённый, чужой не виден
+        await api.call("payments", {"service_id": package, "email": "a@b"})
+        assert (await api.call("shop"))[1]["email"] == "new@b.ru"
+        assert (await api.call("shop", user_id=STRANGER))[1]["email"] is None
     scenario(check)
 
 

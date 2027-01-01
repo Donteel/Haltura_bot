@@ -286,6 +286,7 @@ async def shop(employer: CurrentEmployer) -> dict:
         # других услуг без публикаций сейчас нет: оплата любой такой услуги выдаёт пометку
         "verified": next(({"id": id_, "price": price, "owned": verified}
                           for id_, name, price, _ in await get_other_services() if name == VERIFIED_SERVICE_NAME), None),
+        "email": await orm_services.get_receipt_email(employer.id),
     }
 
 
@@ -302,6 +303,7 @@ async def pay(purchase: Purchase, employer: CurrentEmployer) -> dict:
         raise refuse(404, "no_package")
     if service.service_name == VERIFIED_SERVICE_NAME and await orm_verified.is_verified(employer.id):
         raise refuse(409, "already_verified")
+    await orm_services.save_receipt_email(employer.id, purchase.email)
     try:
         payment_id, url = await start_payment(amount=service.service_price, return_url=BOT_LINK, user_id=employer.id,
                                               service_id=service.id, email=purchase.email)

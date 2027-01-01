@@ -229,6 +229,17 @@ class VerifiedEmployerModel(AbstractModel):
     granted_by = mapped_column(BigInteger, nullable=True)
 
 
+class ReceiptEmailModel(AbstractModel):
+    """Email для чека из последней покупки в приложении: в следующий раз его не нужно вводить заново."""
+    __tablename__ = 'receipt_emails'
+
+    user_id = mapped_column(BigInteger,
+                            ForeignKey(UserModel.id, ondelete='CASCADE'),
+                            unique=True,
+                            nullable=False)
+    email: Mapped[str] = mapped_column(nullable=False)
+
+
 class AdminLoginModel(AbstractModel):
     """
     Одноразовая ссылка для входа в админку на сайте. Хранится только хеш ключа.
